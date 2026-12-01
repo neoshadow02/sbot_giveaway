@@ -1,0 +1,29 @@
+name: Build & Verify sbot_giveaway
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+
+jobs:
+  test-and-verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Setup Python 3
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Compile C# 7.3 & Run Unit Tests
+        run: dotnet run --project tests/Giveaway.Tests/Giveaway.Tests.csproj -c Release
+
+      - name: Verify Dual SBAE Exports (import.sb, update.sb, main.cs, README.md)
+        run: python3 scripts/build_exports.py --verify

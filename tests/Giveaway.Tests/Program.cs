@@ -1,0 +1,696 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.IO.Compression;
+using System.Text;
+using Newtonsoft.Json.Linq;
+
+public enum Platform
+{
+    Twitch,
+    YouTube,
+    Kick
+}
+
+public class MockTwitchUserInfo
+{
+    public string UserId { get; set; }
+    public string UserLogin { get; set; }
+    public string UserName { get; set; }
+    public bool IsSubscribed { get; set; }
+    public string SubscriptionTier { get; set; }
+    public bool IsModerator { get; set; }
+    public bool IsVip { get; set; }
+}
+
+public class MockCph
+{
+    public Dictionary<string, object> Args = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string, object> Globals = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string, int> TwitchUserVars = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string, int> YouTubeUserVars = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string, HashSet<string>> GroupUsersByLogin = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string, HashSet<string>> GroupUsersById = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string, MockTwitchUserInfo> TwitchUsersById = new Dictionary<string, MockTwitchUserInfo>(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string, MockTwitchUserInfo> TwitchUsersByLogin = new Dictionary<string, MockTwitchUserInfo>(StringComparer.OrdinalIgnoreCase);
+    public MockTwitchUserInfo Broadcaster = new MockTwitchUserInfo { UserId = "999000", UserLogin = "neoshadow02", UserName = "NEoShadow02" };
+
+    public List<string> Logs = new List<string>();
+    public List<string> SentMessages = new List<string>();
+    public List<string> Broadcasts = new List<string>();
+    public List<string> ExecutedActions = new List<string>();
+    public Dictionary<string, bool> TimerStates = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+    public int TotalWaitMs = 0;
+
+    public bool TryGetArg<T>(string argName, out T value)
+    {
+        if (Args.TryGetValue(argName, out object obj) && obj is T typed)
+        {
+            value = typed;
+            return true;
+        }
+        value = default(T);
+        return false;
+    }
+
+    public void SetArgument(string name, object value) { Args[name] = value; }
+
+    public T GetGlobalVar<T>(string varName, bool persisted = true)
+    {
+        if (Globals.TryGetValue(varName, out object obj) && obj is T typed)
+            return typed;
+        return default(T);
+    }
+
+    public void SetGlobalVar(string varName, object value, bool persisted = true) { Globals[varName] = value; }
+
+    public T GetTwitchUserVar<T>(string userName, string varName, bool persisted = true)
+    {
+        string key = userName + "|" + varName;
+        if (typeof(T) == typeof(int) && TwitchUserVars.TryGetValue(key, out int v))
+            return (T)(object)v;
+        return default(T);
+    }
+
+    public void SetTwitchUserVar(string userName, string varName, object value, bool persisted = true)
+    {
+        TwitchUserVars[userName + "|" + varName] = Convert.ToInt32(value);
+    }
+
+    public T GetYouTubeUserVar<T>(string userName, string varName, bool persisted = true)
+    {
+        string key = userName + "|" + varName;
+        if (typeof(T) == typeof(int) && YouTubeUserVars.TryGetValue(key, out int v))
+            return (T)(object)v;
+        return default(T);
+    }
+
+    public void SetYouTubeUserVar(string userName, string varName, object value, bool persisted = true)
+    {
+        YouTubeUserVars[userName + "|" + varName] = Convert.ToInt32(value);
+    }
+
+    public bool UserInGroup(string userName, Platform platform, string groupName)
+    {
+        string key = platform.ToString() + "|" + groupName;
+        return GroupUsersByLogin.TryGetValue(key, out HashSet<string> set) && set.Contains(userName);
+    }
+
+    public bool UserIdInGroup(string userId, Platform platform, string groupName)
+    {
+        string key = platform.ToString() + "|" + groupName;
+        return GroupUsersById.TryGetValue(key, out HashSet<string> set) && set.Contains(userId);
+    }
+
+    public void AddMockUserToGroup(string groupName, Platform platform, string userLogin, string userId = null)
+    {
+        string key = platform.ToString() + "|" + groupName;
+        if (!GroupUsersByLogin.ContainsKey(key)) GroupUsersByLogin[key] = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (!string.IsNullOrEmpty(userLogin)) GroupUsersByLogin[key].Add(userLogin);
+        if (!GroupUsersById.ContainsKey(key)) GroupUsersById[key] = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (!string.IsNullOrEmpty(userId)) GroupUsersById[key].Add(userId);
+    }
+
+    public MockTwitchUserInfo TwitchGetBroadcaster() { return Broadcaster; }
+
+    public MockTwitchUserInfo TwitchGetUserInfoById(string userId)
+    {
+        return TwitchUsersById.TryGetValue(userId, out MockTwitchUserInfo info) ? info : null;
+    }
+
+    public MockTwitchUserInfo TwitchGetUserInfoByLogin(string login)
+    {
+        return TwitchUsersByLogin.TryGetValue(login, out MockTwitchUserInfo info) ? info : null;
+    }
+
+    public bool TwitchIsUserSubscribed(string userId, out string tier)
+    {
+        if (TwitchUsersById.TryGetValue(userId, out MockTwitchUserInfo info) && info.IsSubscribed)
+        {
+            tier = info.SubscriptionTier ?? "1000";
+            return true;
+        }
+        tier = "";
+        return false;
+    }
+
+    public void EnableTimer(string timerName) { TimerStates[timerName] = true; }
+    public void DisableTimer(string timerName) { TimerStates[timerName] = false; }
+    public void EnableTimerById(string timerId) { TimerStates[timerId] = true; }
+    public void DisableTimerById(string timerId) { TimerStates[timerId] = false; }
+
+    public void WebsocketBroadcastJson(string json) { Broadcasts.Add(json); }
+    public void RunAction(string actionName, bool runImmediately = true) { ExecutedActions.Add(actionName); }
+    public void Wait(int ms) { TotalWaitMs += ms; }
+    public void SendMessage(string message, bool bot = true) { SentMessages.Add(message); }
+    public void LogInfo(string msg) { Logs.Add("INFO: " + msg); }
+    public void LogWarn(string msg) { Logs.Add("WARN: " + msg); }
+    public void LogError(string msg) { Logs.Add("ERROR: " + msg); }
+}
+
+public class CPHInlineBase
+{
+    public MockCph CPH = new MockCph();
+}
+
+public class TestableCPHInline : CPHInline
+{
+    public DateTime FakeUtcNow = new DateTime(2026, 12, 1, 12, 0, 0, DateTimeKind.Utc);
+    public Func<string, int, string> MockFetchReleaseJson;
+    public Func<string, int, string> MockDownloadImport;
+    public Func<string, string, string, int, Tuple<int, string>> MockStreamElementsHttp;
+    public string MockUpdateDir;
+    public string MockDataDir;
+    public string MockStreamElementsJwt = "";
+    public bool MockClipboardResult = true;
+    public string LastClipboardText;
+    public List<string> RequestedDownloadUrls = new List<string>();
+    public Queue<double> FixedRandomRolls = new Queue<double>();
+
+    protected override DateTime GetUtcNow() { return FakeUtcNow; }
+    protected override string FetchLatestReleaseJson(string apiUrl, int timeoutMs)
+        => MockFetchReleaseJson != null ? MockFetchReleaseJson(apiUrl, timeoutMs) : null;
+    protected override string DownloadImportString(string rawUrl, int timeoutMs)
+    {
+        RequestedDownloadUrls.Add(rawUrl);
+        return MockDownloadImport != null ? MockDownloadImport(rawUrl, timeoutMs) : null;
+    }
+    protected override string GetUpdateOutputDirectory()
+        => !string.IsNullOrEmpty(MockUpdateDir) ? MockUpdateDir : base.GetUpdateOutputDirectory();
+    protected override string GetDataDirectory()
+        => !string.IsNullOrEmpty(MockDataDir) ? MockDataDir : base.GetDataDirectory();
+    protected override string GetOptionalStreamElementsJwt()
+        => !string.IsNullOrEmpty(MockStreamElementsJwt) ? MockStreamElementsJwt : base.GetOptionalStreamElementsJwt();
+    protected override bool TryCopyToClipboard(string text)
+    {
+        LastClipboardText = text;
+        return MockClipboardResult;
+    }
+    protected override double NextRandomUnit()
+        => FixedRandomRolls.Count > 0 ? FixedRandomRolls.Dequeue() : base.NextRandomUnit();
+    protected override string StreamElementsHttpRequest(string method, string url, string jwt, int timeoutMs, out int statusCode)
+    {
+        if (MockStreamElementsHttp != null)
+        {
+            var res = MockStreamElementsHttp(method, url, jwt, timeoutMs);
+            statusCode = res.Item1;
+            return res.Item2;
+        }
+        return base.StreamElementsHttpRequest(method, url, jwt, timeoutMs, out statusCode);
+    }
+}
+
+public class Program
+{
+    private static int _passed = 0;
+    private static int _failed = 0;
+
+    private static void RunTest(string name, Action testAction)
+    {
+        try
+        {
+            testAction();
+            _passed++;
+            Console.WriteLine($"[PASS] {name}");
+        }
+        catch (Exception ex)
+        {
+            _failed++;
+            Console.Error.WriteLine($"[FAIL] {name}: {ex.Message}");
+        }
+    }
+
+    private static void AssertEqual<T>(T expected, T actual, string detail = null)
+    {
+        if (!EqualityComparer<T>.Default.Equals(expected, actual))
+        {
+            string prefix = string.IsNullOrEmpty(detail) ? "" : detail + " - ";
+            throw new Exception($"{prefix}Expected '{expected}', got '{actual}'");
+        }
+    }
+
+    private static void AssertTrue(bool condition, string message)
+    {
+        if (!condition) throw new Exception(message);
+    }
+
+    private static string BuildValidSbaePayload(string version = "1.1.0")
+    {
+        string json = "{\"version\":24,\"exportedFrom\":\"1.0.7\",\"minimumVersion\":\"1.0.0-alpha.1\",\"meta\":{\"name\":\"Giveaway\",\"version\":\"" + version + "\"},\"data\":{\"actions\":[]}}";
+        byte[] jsonBytes = Encoding.UTF8.GetBytes(json);
+        using (var ms = new MemoryStream())
+        {
+            ms.Write(new byte[] { (byte)'S', (byte)'B', (byte)'A', (byte)'E' }, 0, 4);
+            using (var gzip = new GZipStream(ms, CompressionLevel.Optimal, true))
+            {
+                gzip.Write(jsonBytes, 0, jsonBytes.Length);
+            }
+            return Convert.ToBase64String(ms.ToArray());
+        }
+    }
+
+    private static TestableCPHInline CreateSut(string tempDir, string lang = "de")
+    {
+        var sut = new TestableCPHInline();
+        sut.MockUpdateDir = Path.Combine(tempDir, "Giveaway_Updates");
+        sut.MockDataDir = Path.Combine(tempDir, "Giveaway_Data");
+        sut.CPH.Globals["GIVEAWAY_giveawayCheckForUpdates"] = "false";
+        sut.CPH.Globals["GIVEAWAY_giveawayLanguage"] = lang;
+        sut.CPH.Globals["GIVEAWAY_giveawayDrawDurationMs"] = "0";
+        return sut;
+    }
+
+    private static void SetUserArgs(MockCph cph, string userId, string login, string display, string rawInput = "", string source = "twitch", bool isSub = false, bool isVip = false, bool isMod = false, string role = "1")
+    {
+        cph.Args.Clear();
+        cph.Args["userId"] = userId;
+        cph.Args["userName"] = login;
+        cph.Args["user"] = display;
+        cph.Args["rawInput"] = rawInput;
+        cph.Args["commandSource"] = source;
+        cph.Args["isSubscribed"] = isSub;
+        cph.Args["isVip"] = isVip;
+        cph.Args["isModerator"] = isMod;
+        cph.Args["role"] = role;
+    }
+
+    public static int Main()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), "sbot_giveaway_tests_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        Directory.CreateDirectory(Path.Combine(tempDir, "Giveaway_Updates"));
+        Directory.CreateDirectory(Path.Combine(tempDir, "Giveaway_Data"));
+
+        try
+        {
+            // 1. Full Lifecycle: Open -> Join (multi-ticket + top-up) -> Close -> Draw -> Claim
+            RunTest("Lifecycle_Open_Join_TopUp_Draw_Claim", () =>
+            {
+                var sut = CreateSut(tempDir, "de");
+                sut.CPH.Globals["GIVEAWAY_giveawayTicketCost"] = "50";
+                sut.CPH.Globals["GIVEAWAY_giveawayMaxTicketsPerUser"] = "5";
+                sut.CPH.Globals["GIVEAWAY_giveawaySubMultiplier"] = "2.0";
+                sut.CPH.Globals["GIVEAWAY_giveawayRequireClaim"] = "true";
+                sut.CPH.Globals["GIVEAWAY_giveawayClaimCommand"] = "!claim";
+                sut.CPH.Globals["GIVEAWAY_giveawayWinnerActionName"] = "RewardWinner";
+                sut.CPH.SetTwitchUserVar("Link", "points", 500, true);
+                sut.CPH.SetTwitchUserVar("Zelda", "points", 500, true);
+
+                // Open via broadcaster (using broadcastUserId, no isBroadcaster flag!)
+                sut.CPH.Args["userId"] = "999000";
+                sut.CPH.Args["broadcastUserId"] = "999000";
+                sut.CPH.Args["user"] = "NEoShadow02";
+                sut.CPH.Args["rawInput"] = "open 3 Stamella Shroom";
+                sut.HandleGiveawayCommand();
+                AssertTrue(sut.CPH.SentMessages[0].Contains("Stamella Shroom"), "Open announcement missing prize");
+                AssertTrue(sut.CPH.TimerStates["d7a807d4-37f7-5b15-9942-34a1c3f90b10"], "Tick timer should be enabled");
+
+                // Link joins with 2 tickets (non-sub -> 1x = weight 2, cost 100)
+                SetUserArgs(sut.CPH, "101", "link", "Link", "2");
+                sut.JoinGiveaway();
+                AssertEqual(400, sut.CPH.GetTwitchUserVar<int>("Link", "points", true), "Link balance after 2 tickets");
+
+                // Link tops up +1 ticket (total 3 tickets, cost 50)
+                SetUserArgs(sut.CPH, "101", "link", "Link", "1");
+                sut.JoinGiveaway();
+                AssertEqual(350, sut.CPH.GetTwitchUserVar<int>("Link", "points", true), "Link balance after top-up");
+
+                // Zelda joins with 2 tickets as Sub (2x -> weight 4, cost 100) -> total weight 3 + 4 = 7
+                SetUserArgs(sut.CPH, "102", "zelda", "Zelda", "2", isSub: true);
+                sut.JoinGiveaway();
+                AssertEqual(400, sut.CPH.GetTwitchUserVar<int>("Zelda", "points", true), "Zelda balance");
+
+                // Check !tickets for Zelda -> 4/7 = 57.1%
+                sut.CPH.SentMessages.Clear();
+                SetUserArgs(sut.CPH, "102", "zelda", "Zelda");
+                sut.CheckMyTickets();
+                AssertTrue(sut.CPH.SentMessages[0].Contains("57.1%"), "Expected 57.1% chance, got: " + sut.CPH.SentMessages[0]);
+
+                // Draw: roll 0.5 -> 0.5 * 7 = 3.5 -> >3 (Link), <=7 (Zelda) => Zelda wins!
+                sut.FixedRandomRolls.Enqueue(0.5);
+                sut.CPH.Args.Clear();
+                sut.CPH.Args["role"] = "4";
+                sut.CPH.Args["user"] = "NEoShadow02";
+                sut.CPH.Args["rawInput"] = "draw";
+                sut.HandleGiveawayCommand();
+
+                JObject stateAfterDraw = JObject.Parse(sut.CPH.GetGlobalVar<string>("GIVEAWAY_state_json", true));
+                AssertEqual("PENDING_CLAIM", stateAfterDraw["Status"].ToString());
+                AssertEqual("Zelda", stateAfterDraw["CurrentWinner"]["DisplayName"].ToString());
+
+                // Non-winner (Link) tries !claim -> ignored
+                sut.CPH.SentMessages.Clear();
+                SetUserArgs(sut.CPH, "101", "link", "Link");
+                sut.CPH.Args["command"] = "!claim";
+                sut.ClaimGiveaway();
+                AssertEqual(0, sut.CPH.SentMessages.Count, "Non-winner claim should be ignored");
+
+                // Winner (Zelda) runs !claim -> CLAIMED + optional winner action executed
+                SetUserArgs(sut.CPH, "102", "zelda", "Zelda");
+                sut.CPH.Args["command"] = "!claim";
+                sut.ClaimGiveaway();
+                JObject stateAfterClaim = JObject.Parse(sut.CPH.GetGlobalVar<string>("GIVEAWAY_state_json", true));
+                AssertEqual("CLAIMED", stateAfterClaim["Status"].ToString());
+                AssertEqual(1, sut.CPH.ExecutedActions.Count, "Winner hook action should run");
+                AssertEqual("RewardWinner", sut.CPH.ExecutedActions[0]);
+            });
+
+            // 2. Exclusions: Bots group, explicit user, broadcaster, Shared Chat guest
+            RunTest("Exclusions_BotsGroup_ExplicitUser_Broadcaster_SharedChat", () =>
+            {
+                var sut = CreateSut(tempDir, "en");
+                sut.CPH.Globals["GIVEAWAY_giveawayTicketCost"] = "0";
+                sut.CPH.Globals["GIVEAWAY_giveawayExcludedGroups"] = "Bots,Banned";
+                sut.CPH.Globals["GIVEAWAY_giveawayExcludedUsers"] = "ganon,darklink";
+                sut.CPH.Globals["GIVEAWAY_giveawayExcludeBroadcaster"] = "true";
+                sut.CPH.AddMockUserToGroup("Bots", Platform.Twitch, "nightbot", "777");
+
+                sut.CPH.Args["rawInput"] = "open 5 Triforce";
+                sut.HandleGiveawayCommand(); // Editor test = allowed
+
+                // Bot in Streamer.bot group "Bots"
+                sut.CPH.SentMessages.Clear();
+                SetUserArgs(sut.CPH, "777", "nightbot", "Nightbot", "1");
+                sut.JoinGiveaway();
+                AssertTrue(sut.CPH.SentMessages[0].Contains("excluded"), "Bot should be excluded");
+
+                // Explicit user
+                sut.CPH.SentMessages.Clear();
+                SetUserArgs(sut.CPH, "666", "ganon", "Ganon", "1");
+                sut.JoinGiveaway();
+                AssertTrue(sut.CPH.SentMessages[0].Contains("excluded"), "Explicitly excluded user should be blocked");
+
+                // Broadcaster self-exclusion
+                sut.CPH.SentMessages.Clear();
+                SetUserArgs(sut.CPH, "999000", "neoshadow02", "NEoShadow02", "1", role: "4");
+                sut.JoinGiveaway();
+                AssertTrue(sut.CPH.SentMessages[0].Contains("excluded"), "Broadcaster should be excluded when configured");
+
+                // Shared Chat guest silently ignored
+                sut.CPH.SentMessages.Clear();
+                SetUserArgs(sut.CPH, "555", "guestviewer", "GuestViewer", "1");
+                sut.CPH.Args["isFromSharedChatGuest"] = true;
+                sut.JoinGiveaway();
+                AssertEqual(0, sut.CPH.SentMessages.Count, "Shared Chat guest should be silently ignored");
+
+                // Runtime !giveaway exclude
+                sut.CPH.Args.Clear();
+                sut.CPH.Args["rawInput"] = "exclude @Tingle";
+                sut.HandleGiveawayCommand();
+                sut.CPH.SentMessages.Clear();
+                SetUserArgs(sut.CPH, "444", "tingle", "Tingle", "1");
+                sut.JoinGiveaway();
+                AssertTrue(sut.CPH.SentMessages[0].Contains("excluded"), "Runtime excluded user should be blocked");
+
+                JObject state = JObject.Parse(sut.CPH.GetGlobalVar<string>("GIVEAWAY_state_json", true));
+                AssertEqual(0, ((JArray)state["Participants"]).Count, "No excluded users should enter pool");
+            });
+
+            // 3. Eligibility: Follower, Follow Age (localized comma parsing), Subscriber, VIP
+            RunTest("Eligibility_Follower_FollowAge_Sub_VIP", () =>
+            {
+                var sut = CreateSut(tempDir, "en");
+                sut.CPH.Globals["GIVEAWAY_giveawayTicketCost"] = "0";
+                sut.CPH.Globals["GIVEAWAY_giveawayRequireFollower"] = "true";
+                sut.CPH.Globals["GIVEAWAY_giveawayMinFollowDays"] = "30";
+                sut.CPH.Globals["GIVEAWAY_giveawayRequireSubscriber"] = "true";
+                sut.CPH.Globals["GIVEAWAY_giveawayRequireVip"] = "true";
+
+                sut.CPH.Args["rawInput"] = "open 5 Master Sword";
+                sut.HandleGiveawayCommand();
+
+                // Missing %isFollowing% -> fail-closed
+                sut.CPH.SentMessages.Clear();
+                SetUserArgs(sut.CPH, "201", "midna", "Midna", "1", isSub: true, isVip: true);
+                sut.JoinGiveaway();
+                AssertTrue(sut.CPH.SentMessages[0].Contains("could not be verified"), "Missing follow info must fail closed");
+
+                // Not following
+                sut.CPH.SentMessages.Clear();
+                SetUserArgs(sut.CPH, "201", "midna", "Midna", "1", isSub: true, isVip: true);
+                sut.CPH.Args["isFollowing"] = false;
+                sut.JoinGiveaway();
+                AssertTrue(sut.CPH.SentMessages[0].Contains("must follow"), "Non-follower rejected");
+
+                // Following only 10 days (< 30 days)
+                sut.CPH.SentMessages.Clear();
+                SetUserArgs(sut.CPH, "201", "midna", "Midna", "1", isSub: true, isVip: true);
+                sut.CPH.Args["isFollowing"] = true;
+                sut.CPH.Args["followAgeDays"] = "10";
+                sut.JoinGiveaway();
+                AssertTrue(sut.CPH.SentMessages[0].Contains("30d"), "Short follow age rejected");
+
+                // Following 1,250 days (with comma separator!), not sub
+                sut.CPH.SentMessages.Clear();
+                SetUserArgs(sut.CPH, "201", "midna", "Midna", "1", isSub: false, isVip: true);
+                sut.CPH.Args["isFollowing"] = true;
+                sut.CPH.Args["followAgeDays"] = "1,250";
+                sut.JoinGiveaway();
+                AssertTrue(sut.CPH.SentMessages[0].Contains("subscribers only"), "Non-sub rejected");
+
+                // Following 1,250 days, sub, not VIP
+                sut.CPH.SentMessages.Clear();
+                SetUserArgs(sut.CPH, "201", "midna", "Midna", "1", isSub: true, isVip: false);
+                sut.CPH.Args["isFollowing"] = true;
+                sut.CPH.Args["followAgeDays"] = "1,250";
+                sut.JoinGiveaway();
+                AssertTrue(sut.CPH.SentMessages[0].Contains("VIPs only"), "Non-VIP rejected");
+
+                // All criteria satisfied!
+                sut.CPH.SentMessages.Clear();
+                SetUserArgs(sut.CPH, "201", "midna", "Midna", "1", isSub: true, isVip: true);
+                sut.CPH.Args["isFollowing"] = true;
+                sut.CPH.Args["followAgeDays"] = "1,250";
+                sut.JoinGiveaway();
+                AssertTrue(sut.CPH.SentMessages[0].Contains("entered with 1 ticket"), "Eligible user should succeed");
+            });
+
+            // 4. StreamElements API v2 Currency (GET 404, GET balance, PUT deduct, Cancel PUT refund)
+            RunTest("Currency_StreamElements_Deduct_Insufficient_And_CancelRefund", () =>
+            {
+                var sut = CreateSut(tempDir, "en");
+                sut.CPH.Globals["GIVEAWAY_giveawayCurrencySystem"] = "streamelements";
+                sut.CPH.Globals["GIVEAWAY_giveawayStreamElementsChannelId"] = "5f1234567890abcdef123456";
+                sut.CPH.Globals["GIVEAWAY_giveawayTicketCost"] = "100";
+                sut.CPH.Globals["GIVEAWAY_giveawayCurrencyLabel"] = "Rupees";
+                sut.MockStreamElementsJwt = "eyJ.fake.jwt.token";
+
+                var seBalances = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase) { { "sidon", 250 } };
+                var seCalls = new List<string>();
+                sut.MockStreamElementsHttp = (method, url, jwt, timeout) =>
+                {
+                    seCalls.Add(method + " " + url);
+                    AssertEqual("eyJ.fake.jwt.token", jwt, "JWT must be passed");
+                    if (method == "GET")
+                    {
+                        if (url.EndsWith("/newbie")) return Tuple.Create(404, "{\"error\":\"Not Found\"}");
+                        return Tuple.Create(200, "{\"points\":" + seBalances["sidon"] + "}");
+                    }
+                    if (method == "PUT")
+                    {
+                        string[] parts = url.Split('/');
+                        int delta = int.Parse(parts[parts.Length - 1]);
+                        seBalances["sidon"] += delta;
+                        return Tuple.Create(200, "{\"newAmount\":" + seBalances["sidon"] + "}");
+                    }
+                    return Tuple.Create(500, "");
+                };
+
+                sut.CPH.Args["rawInput"] = "open 5 Zora Armor";
+                sut.HandleGiveawayCommand();
+
+                // Newbie gets 404 -> treated as 0 balance -> insufficient
+                sut.CPH.SentMessages.Clear();
+                SetUserArgs(sut.CPH, "301", "newbie", "Newbie", "1");
+                sut.JoinGiveaway();
+                AssertTrue(sut.CPH.SentMessages[0].Contains("not enough Rupees"), "404 should report insufficient funds");
+
+                // Sidon buys 2 tickets (-200 -> 50 left)
+                sut.CPH.SentMessages.Clear();
+                SetUserArgs(sut.CPH, "302", "sidon", "Sidon", "2");
+                sut.JoinGiveaway();
+                AssertEqual(50, seBalances["sidon"], "StreamElements balance after 2 tickets");
+
+                // Sidon tries 1 more ticket (needs 100, has 50) -> rejected
+                sut.CPH.SentMessages.Clear();
+                SetUserArgs(sut.CPH, "302", "sidon", "Sidon", "1");
+                sut.JoinGiveaway();
+                AssertTrue(sut.CPH.SentMessages[0].Contains("not enough Rupees"), "Insufficient balance rejected");
+
+                // Cancel refunds +200 back to 250!
+                sut.CPH.Args.Clear();
+                sut.CPH.Args["rawInput"] = "cancel";
+                sut.HandleGiveawayCommand();
+                AssertEqual(250, seBalances["sidon"], "StreamElements balance restored on cancel");
+            });
+
+            // 5. Timer Auto-Close, Auto-Draw, Claim Timeout & Auto-Reroll
+            RunTest("TimerTick_AutoClose_ClaimTimeout_AutoReroll", () =>
+            {
+                var sut = CreateSut(tempDir, "en");
+                sut.CPH.Globals["GIVEAWAY_giveawayTicketCost"] = "0";
+                sut.CPH.Globals["GIVEAWAY_giveawayAutoDrawOnClose"] = "true";
+                sut.CPH.Globals["GIVEAWAY_giveawayRequireClaim"] = "true";
+                sut.CPH.Globals["GIVEAWAY_giveawayClaimTimeoutSec"] = "30";
+                sut.CPH.Globals["GIVEAWAY_giveawayAutoRerollOnClaimTimeout"] = "true";
+
+                sut.CPH.Args["rawInput"] = "open 2 Hylian Shield";
+                sut.HandleGiveawayCommand();
+
+                SetUserArgs(sut.CPH, "401", "mipha", "Mipha", "1");
+                sut.JoinGiveaway();
+                SetUserArgs(sut.CPH, "402", "urbosa", "Urbosa", "1");
+                sut.JoinGiveaway();
+
+                // Advance to 55s remaining -> should fire 60s reminder once
+                sut.CPH.SentMessages.Clear();
+                sut.FakeUtcNow = sut.FakeUtcNow.AddSeconds(65);
+                sut.TimerTick();
+                AssertTrue(sut.CPH.SentMessages.Count == 1 && sut.CPH.SentMessages[0].Contains("Only"), "60s reminder expected");
+
+                // Advance past endUtc -> auto-close + auto-draw picks Mipha (roll 0.1)
+                sut.FixedRandomRolls.Enqueue(0.1);
+                sut.FakeUtcNow = sut.FakeUtcNow.AddSeconds(60);
+                sut.TimerTick();
+
+                JObject s1 = JObject.Parse(sut.CPH.GetGlobalVar<string>("GIVEAWAY_state_json", true));
+                AssertEqual("PENDING_CLAIM", s1["Status"].ToString());
+                AssertEqual("Mipha", s1["CurrentWinner"]["DisplayName"].ToString());
+
+                // Advance past 30s claim deadline -> claim timeout + auto-reroll picks Urbosa (Mipha excluded!)
+                sut.FakeUtcNow = sut.FakeUtcNow.AddSeconds(31);
+                sut.TimerTick();
+
+                JObject s2 = JObject.Parse(sut.CPH.GetGlobalVar<string>("GIVEAWAY_state_json", true));
+                AssertEqual("PENDING_CLAIM", s2["Status"].ToString());
+                AssertEqual("Urbosa", s2["CurrentWinner"]["DisplayName"].ToString(), "Auto-reroll must exclude previous winner");
+            });
+
+            // 6. Multiplier stack vs highest mode
+            RunTest("Multipliers_Stack_Vs_Highest", () =>
+            {
+                var sut = CreateSut(tempDir, "en");
+                sut.CPH.Globals["GIVEAWAY_giveawayTicketCost"] = "0";
+                sut.CPH.Globals["GIVEAWAY_giveawaySubMultiplier"] = "2.0";
+                sut.CPH.Globals["GIVEAWAY_giveawayVipMultiplier"] = "1.5";
+                sut.CPH.Globals["GIVEAWAY_giveawayMultiplierMode"] = "stack";
+
+                sut.CPH.Args["rawInput"] = "open 5 Bow";
+                sut.HandleGiveawayCommand();
+
+                SetUserArgs(sut.CPH, "501", "revali", "Revali", "2", isSub: true, isVip: true);
+                sut.JoinGiveaway();
+
+                JObject s = JObject.Parse(sut.CPH.GetGlobalVar<string>("GIVEAWAY_state_json", true));
+                AssertEqual(3.0, s["Participants"][0]["Multiplier"].Value<double>(), "Stack mode 2.0 * 1.5 = 3.0");
+                AssertEqual(6.0, s["Participants"][0]["EffectiveWeight"].Value<double>(), "2 tickets * 3.0 = 6.0");
+            });
+
+            // 7. All 8 Languages + Custom Mode
+            RunTest("Multilingual_All8Languages_And_Custom", () =>
+            {
+                string[] langs = { "de", "en", "es", "fr", "pt-br", "tr", "nl", "pl" };
+                for (int i = 0; i < langs.Length; i++)
+                {
+                    var sut = CreateSut(tempDir, langs[i]);
+                    sut.CPH.Args["rawInput"] = "status";
+                    sut.HandleGiveawayCommand();
+                    AssertTrue(sut.CPH.SentMessages.Count == 1 && sut.CPH.SentMessages[0].Length > 5, "Missing message for " + langs[i]);
+                }
+
+                // Custom mode
+                var customSut = CreateSut(tempDir, "custom");
+                customSut.CPH.Args["giveawayLanguage"] = "custom";
+                customSut.CPH.Args["langMsgNotActive"] = "CUSTOM_NO_GIVEAWAY";
+                customSut.CPH.Args["rawInput"] = "status";
+                customSut.HandleGiveawayCommand();
+                AssertEqual("CUSTOM_NO_GIVEAWAY", customSut.CPH.SentMessages[0]);
+            });
+
+            // 8. Updater & Broadcaster-Only Security (including Twitch without isBroadcaster + Shared Chat guard)
+            RunTest("Updater_BroadcasterOnly_UpdateSbDefault_Fallback_Full_And_Security", () =>
+            {
+                var sut = CreateSut(tempDir, "de");
+                string validPayload = BuildValidSbaePayload("1.2.0");
+                sut.MockFetchReleaseJson = (url, t) => "{\"tag_name\":\"v1.2.0\",\"html_url\":\"https://github.com/neoshadow02/sbot_giveaway/releases/tag/v1.2.0\"}";
+                sut.MockDownloadImport = (url, t) => url.EndsWith("/update.sb") ? validPayload : validPayload;
+
+                // Viewer denied
+                SetUserArgs(sut.CPH, "101", "viewer1", "Viewer1", role: "1");
+                sut.CheckUpdateManual();
+                AssertTrue(sut.CPH.SentMessages[0].Contains("nur der Broadcaster"), "Viewer must be denied update check");
+
+                // Moderator denied (!giveawayUpdate AND !giveawayGetUpdate are strictly Broadcaster-only!)
+                sut.CPH.SentMessages.Clear();
+                SetUserArgs(sut.CPH, "102", "mod1", "Mod1", isMod: true, role: "3");
+                sut.DownloadUpdate();
+                AssertTrue(sut.CPH.SentMessages[0].Contains("nur der Broadcaster"), "Moderator must be denied download");
+
+                // Shared Chat guest broadcaster denied!
+                sut.CPH.SentMessages.Clear();
+                SetUserArgs(sut.CPH, "888", "otherstreamer", "OtherStreamer", role: "4");
+                sut.CPH.Args["isFromSharedChatGuest"] = true;
+                sut.CheckUpdateManual();
+                AssertTrue(sut.CPH.SentMessages[0].Contains("nur der Broadcaster"), "Shared Chat guest broadcaster must be denied");
+
+                // Real Twitch Broadcaster (NO isBroadcaster flag, verified via broadcastUserId!)
+                sut.CPH.SentMessages.Clear();
+                sut.CPH.Args.Clear();
+                sut.CPH.Args["userId"] = "999000";
+                sut.CPH.Args["broadcastUserId"] = "999000";
+                sut.CPH.Args["user"] = "NEoShadow02";
+                sut.CheckUpdateManual();
+                AssertTrue(sut.CPH.SentMessages[0].Contains("v1.2.0"), "Twitch broadcaster via broadcastUserId must succeed");
+
+                // Download default -> update.sb, chat path MUST NOT leak absolute C:\ or /tmp path!
+                sut.CPH.SentMessages.Clear();
+                sut.CPH.Args.Clear();
+                sut.CPH.Args["userId"] = "999000";
+                sut.CPH.Args["userName"] = "neoshadow02";
+                sut.CPH.Args["commandSource"] = "twitch"; // triggers TwitchGetBroadcaster() fallback!
+                sut.DownloadUpdate();
+                AssertTrue(sut.RequestedDownloadUrls[0].EndsWith("/v1.2.0/update.sb"), "Default download must fetch update.sb");
+                AssertTrue(sut.CPH.SentMessages[0].Contains("update_v1.2.0.sb"), "Success message expected");
+                AssertTrue(!sut.CPH.SentMessages[0].Contains(tempDir), "Chat message must NOT expose full local filesystem path!");
+
+                // Fallback to import.sb when update.sb missing
+                sut.RequestedDownloadUrls.Clear();
+                sut.MockDownloadImport = (url, t) => url.EndsWith("/update.sb") ? null : validPayload;
+                sut.DownloadUpdate();
+                AssertEqual(2, sut.RequestedDownloadUrls.Count, "Should fall back to import.sb");
+                AssertTrue(sut.RequestedDownloadUrls[1].EndsWith("/v1.2.0/import.sb"), "Fallback URL must be import.sb");
+
+                // Explicit 'full' flag downloads import.sb directly
+                sut.RequestedDownloadUrls.Clear();
+                sut.CPH.Args["rawInput"] = "full";
+                sut.DownloadUpdate();
+                AssertEqual(1, sut.RequestedDownloadUrls.Count, "Full flag should request import.sb directly");
+                AssertTrue(sut.RequestedDownloadUrls[0].EndsWith("/v1.2.0/import.sb"), "Full flag URL must be import.sb");
+            });
+
+            // 9. Chat injection sanitization
+            RunTest("Security_ChatInjection_And_PhishingUrlFallback", () =>
+            {
+                var sut = CreateSut(tempDir, "en");
+                sut.CPH.Args["rawInput"] = "open 5 /ban someone\r\n.timeout all";
+                sut.HandleGiveawayCommand();
+                string msg = sut.CPH.SentMessages[0];
+                AssertTrue(!msg.Contains("\r") && !msg.Contains("\n"), "Control chars must be stripped");
+
+                // Phishing html_url falls back to GitHubReleasesFallbackUrl
+                sut.CPH.SentMessages.Clear();
+                sut.CPH.Args.Clear();
+                sut.MockFetchReleaseJson = (url, t) => "{\"tag_name\":\"v2.0.0\",\"html_url\":\"https://evil.example.com/phish\"}";
+                sut.CheckUpdateManual();
+                AssertTrue(sut.CPH.SentMessages[0].Contains("https://github.com/neoshadow02/sbot_giveaway/releases/latest"), "Phishing URL must fall back");
+            });
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, true); } catch { }
+        }
+
+        Console.WriteLine($"\nSummary: {_passed} passed, {_failed} failed.");
+        return _failed == 0 ? 0 : 1;
+    }
+}

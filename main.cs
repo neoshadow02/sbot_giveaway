@@ -16,7 +16,7 @@ public class CPHInline
     // =========================================================================
     // PROJECT & UPDATE CONSTANTS
     // =========================================================================
-    private const string ScriptVersion = "1.0.2";
+    private const string ScriptVersion = "1.0.3";
     private const string GitHubRepoOwner = "neoshadow02";
     private const string GitHubRepoName = "sbot_giveaway";
     private const string GitHubLatestReleaseUrl = "https://api.github.com/repos/" + GitHubRepoOwner + "/" + GitHubRepoName + "/releases/latest";
@@ -300,14 +300,14 @@ public class CPHInline
             string lang = GetLanguage();
             SyncSettingsFromArgs(lang);
 
-            string rawInput = GetArgString("rawInput");
+            string rawInput = ResolveCommandInput();
             string[] tokens = rawInput.Split(new char[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
             if (tokens.Length == 0)
             {
                 return ShowGiveawayStatus(lang);
             }
 
-            string sub = tokens[0].ToLowerInvariant();
+            string sub = StripInvisibleChatChars(tokens[0], true).ToLowerInvariant();
             string rest = tokens.Length > 1 ? rawInput.Substring(tokens[0].Length).Trim() : "";
 
             switch (sub)
@@ -365,6 +365,7 @@ public class CPHInline
                     return true;
 
                 default:
+                    CPH.LogWarn($"{LogTag} Unknown !giveaway subcommand '{SanitizeLogText(sub)}' (rawInput='{SanitizeLogText(GetArgString("rawInput"))}', input0='{SanitizeLogText(GetArgString("input0"))}', message='{SanitizeLogText(GetArgString("message"))}', command='{SanitizeLogText(GetArgString("command"))}'). Showing status.");
                     return ShowGiveawayStatus(lang);
             }
         }
@@ -384,7 +385,7 @@ public class CPHInline
         {
             string lang = GetLanguage();
             SyncSettingsFromArgs(lang);
-            return OpenGiveawayInternal(lang, GetArgString("rawInput"));
+            return OpenGiveawayInternal(lang, ResolveCommandInput());
         }
         catch (Exception ex)
         {
@@ -603,11 +604,12 @@ public class CPHInline
             }
 
             // 3. Parse requested ticket count
-            string rawInput = GetArgString("rawInput");
+            string rawInput = ResolveCommandInput();
             int requestedTickets = snapshot.MinTickets;
             if (!string.IsNullOrWhiteSpace(rawInput))
             {
-                string firstToken = rawInput.Trim().Split(new char[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries)[0];
+                string firstToken = StripInvisibleChatChars(
+                    rawInput.Trim().Split(new char[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries)[0], true);
                 if (!int.TryParse(firstToken, NumberStyles.Integer, CultureInfo.InvariantCulture, out requestedTickets) || requestedTickets <= 0)
                 {
                     SafeSendMessage(Msg("langMsgInvalidTicketCount", lang)
@@ -2448,7 +2450,7 @@ public class CPHInline
             string lang = GetLanguage();
             SyncSettingsFromArgs(lang);
 
-            string rawInput = GetArgString("rawInput").ToLowerInvariant();
+            string rawInput = ResolveCommandInput().ToLowerInvariant();
             string[] tokens = rawInput.Split(new char[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
             if (tokens.Length > 0 && (tokens[0] == "get" || tokens[0] == "getupdate" || tokens[0] == "download"))
             {
@@ -2485,7 +2487,7 @@ public class CPHInline
         {
             string lang = GetLanguage();
             SyncSettingsFromArgs(lang);
-            ParseUpdateDownloadFlags(GetArgString("rawInput"), out bool forceDownload, out bool fullImport);
+            ParseUpdateDownloadFlags(ResolveCommandInput(), out bool forceDownload, out bool fullImport);
             HandleGetUpdateCommand(lang, forceDownload, fullImport);
         }
         catch (Exception ex)
@@ -2499,8 +2501,9 @@ public class CPHInline
     {
         forceDownload = false;
         fullImport = false;
-        if (string.IsNullOrWhiteSpace(rawInput)) return;
-        string[] parts = rawInput.ToLowerInvariant().Split(new char[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+        string cleaned = StripInvisibleChatChars(rawInput, true);
+        if (string.IsNullOrWhiteSpace(cleaned)) return;
+        string[] parts = cleaned.ToLowerInvariant().Split(new char[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
         for (int i = 0; i < parts.Length; i++)
         {
             string p = parts[i];
@@ -3212,6 +3215,111 @@ public class CPHInline
         return sb.ToString();
     }
 
+    private static string StripInvisibleChatChars(string input, bool stripZwj)
+    {
+        if (string.IsNullOrEmpty(input)) return "";
+        var sb = new StringBuilder(input.Length);
+        for (int i = 0; i < input.Length; i++)
+        {
+            if (char.IsSurrogatePair(input, i))
+            {
+                int cp = char.ConvertToUtf32(input, i);
+                // Strip 7TV / Chatterino Unicode Tag chars (U+E0000..U+E007F),
+                // Variation Selectors Supplement (U+E0100..U+E01EF), and Format/Control codepoints.
+                UnicodeCategory cat = CharUnicodeInfo.GetUnicodeCategory(input, i);
+                if ((cp >= 0xE0000 && cp <= 0xE007F) ||
+                    (cp >= 0xE0100 && cp <= 0xE01EF) ||
+                    cat == UnicodeCategory.Format ||
+                    cat == UnicodeCategory.Control)
+                {
+                    i++;
+                    continue;
+                }
+                sb.Append(input[i]);
+                sb.Append(input[i + 1]);
+                i++;
+                continue;
+            }
+
+            char c = input[i];
+            if (c == '\r' || c == '\n' || c == '\t' ||
+                c == '\u00A0' || c == '\u202F' || c == '\u3000' ||
+                (c >= '\u2000' && c <= '\u200A'))
+            {
+                sb.Append(' ');
+                continue;
+            }
+
+            // Strip invisible format/padding chars injected by 7TV, Chatterino, BTTV, or copy-paste
+            if (c == '\u034F' || c == '\u061C' || c == '\u180E' ||
+                c == '\u200B' || c == '\u200C' || c == '\u200E' || c == '\u200F' ||
+                c == '\uFEFF' || (c >= '\u2060' && c <= '\u206F') ||
+                (stripZwj && c == '\u200D') ||
+                char.IsControl(c))
+            {
+                continue;
+            }
+
+            if (CharUnicodeInfo.GetUnicodeCategory(c) == UnicodeCategory.Format && (stripZwj || c != '\u200D'))
+                continue;
+
+            sb.Append(c);
+        }
+        return sb.ToString();
+    }
+
+    private string StripLeadingCommandPrefix(string text, string commandTrigger, bool stripAnyLeadingBangToken)
+    {
+        if (string.IsNullOrEmpty(text)) return "";
+        string trimmed = text.Trim();
+        if (string.IsNullOrEmpty(trimmed)) return "";
+
+        if (!string.IsNullOrEmpty(commandTrigger))
+        {
+            string cleanCmd = StripInvisibleChatChars(commandTrigger, true).Trim();
+            if (!string.IsNullOrEmpty(cleanCmd) &&
+                trimmed.StartsWith(cleanCmd, StringComparison.OrdinalIgnoreCase) &&
+                (trimmed.Length == cleanCmd.Length || trimmed[cleanCmd.Length] == ' ' || trimmed[cleanCmd.Length] == '\t'))
+            {
+                return trimmed.Substring(cleanCmd.Length).Trim();
+            }
+        }
+
+        if (stripAnyLeadingBangToken && (trimmed[0] == '!' || trimmed[0] == '/'))
+        {
+            int spaceIdx = trimmed.IndexOfAny(new char[] { ' ', '\t' });
+            return spaceIdx < 0 ? "" : trimmed.Substring(spaceIdx + 1).Trim();
+        }
+
+        return trimmed;
+    }
+
+    private string ResolveCommandInput()
+    {
+        string commandTrigger = GetArgString("command");
+
+        string rawInput = StripInvisibleChatChars(GetArgString("rawInput"), false).Trim();
+        if (!string.IsNullOrEmpty(rawInput))
+            return StripLeadingCommandPrefix(rawInput, commandTrigger, false);
+
+        string message = StripInvisibleChatChars(GetArgString("message"), false).Trim();
+        if (!string.IsNullOrEmpty(message))
+            return StripLeadingCommandPrefix(message, commandTrigger, true);
+
+        var parts = new List<string>();
+        for (int i = 0; i < 10; i++)
+        {
+            string token = StripInvisibleChatChars(GetArgString("input" + i.ToString(CultureInfo.InvariantCulture)), false).Trim();
+            if (string.IsNullOrEmpty(token)) break;
+            parts.Add(token);
+        }
+
+        if (parts.Count > 0)
+            return StripLeadingCommandPrefix(string.Join(" ", parts.ToArray()), commandTrigger, false);
+
+        return "";
+    }
+
     private string SanitizeLogText(string input)
     {
         if (string.IsNullOrEmpty(input)) return "";
@@ -3228,7 +3336,7 @@ public class CPHInline
 
     private string SanitizePrize(string raw)
     {
-        string cleaned = StripControlChars(raw).Trim();
+        string cleaned = StripInvisibleChatChars(raw, false).Trim();
         if (string.IsNullOrEmpty(cleaned)) return "Mystery Prize";
         return cleaned.Length > MaxPrizeLength ? cleaned.Substring(0, MaxPrizeLength) : cleaned;
     }

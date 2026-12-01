@@ -777,6 +777,65 @@ public class Program
                 AssertEqual(true, sut.CPH.GetGlobalVar<bool>("GIVEAWAY_overlay_visible", true), "Overlay stays visible when AutoHideSec=0");
                 AssertEqual(false, sut.CPH.TimerStates["d7a807d4-37f7-5b15-9942-34a1c3f90b10"], "Tick timer disabled when AutoHideSec=0");
             });
+
+            // 12. Control Commands with 7TV/Chatterino invisible Unicode chars & message/input0 fallbacks (0 participants)
+            RunTest("ControlCommands_InvisibleUnicode_And_FallbackSources_ZeroParticipants", () =>
+            {
+                var sut = CreateSut(tempDir, "de");
+                sut.CPH.Globals["GIVEAWAY_giveawayTicketCost"] = "0";
+                sut.CPH.Globals["GIVEAWAY_giveawayAutoDrawOnClose"] = "true";
+
+                // 1) Open with 7TV U+E0000 suffix on prize
+                sut.CPH.Args["rawInput"] = "create \"Steam Key\" \U000E0000";
+                sut.HandleGiveawayCommand();
+                JObject s1 = JObject.Parse(sut.CPH.GetGlobalVar<string>("GIVEAWAY_state_json", true));
+                AssertEqual("OPEN", s1["Status"].ToString());
+                AssertEqual("Steam Key", s1["Prize"].ToString());
+
+                // 2) Close with 7TV U+E0000 attached directly to "close" (0 participants!)
+                sut.CPH.Args.Clear();
+                sut.CPH.Args["rawInput"] = "close\U000E0000";
+                sut.CPH.SentMessages.Clear();
+                sut.HandleGiveawayCommand();
+                JObject s2 = JObject.Parse(sut.CPH.GetGlobalVar<string>("GIVEAWAY_state_json", true));
+                AssertEqual("CLOSED", s2["Status"].ToString(), "close with U+E0000 must close giveaway even with 0 participants");
+
+                // 3) Reset with empty rawInput, fallback to input0 + Chatterino U+034F
+                sut.CPH.Args.Clear();
+                sut.CPH.Args["rawInput"] = "";
+                sut.CPH.Args["input0"] = "\u200Breset\u034F";
+                sut.HandleGiveawayCommand();
+                JObject s3 = JObject.Parse(sut.CPH.GetGlobalVar<string>("GIVEAWAY_state_json", true));
+                AssertEqual("IDLE", s3["Status"].ToString(), "reset via input0 fallback with invisible chars must reset to IDLE");
+
+                // 4) Re-open, then cancel with empty rawInput, fallback to message = "!giveaway cancel"
+                sut.CPH.Args.Clear();
+                sut.CPH.Args["rawInput"] = "create \"Steam Key\"";
+                sut.HandleGiveawayCommand();
+                sut.CPH.Args.Clear();
+                sut.CPH.Args["rawInput"] = "";
+                sut.CPH.Args["command"] = "!giveaway";
+                sut.CPH.Args["message"] = "!giveaway cancel \U000E0000";
+                sut.HandleGiveawayCommand();
+                JObject s4 = JObject.Parse(sut.CPH.GetGlobalVar<string>("GIVEAWAY_state_json", true));
+                AssertEqual("IDLE", s4["Status"].ToString(), "cancel via message fallback must cancel to IDLE");
+
+                // 5) Re-open, test !join 3\U000E0000 + rawInput containing command prefix "!giveaway close"
+                sut.CPH.Args.Clear();
+                sut.CPH.Args["rawInput"] = "create \"Steam Key\"";
+                sut.HandleGiveawayCommand();
+                SetUserArgs(sut.CPH, "901", "beedle", "Beedle", "3\U000E0000");
+                sut.JoinGiveaway();
+                JObject s5 = JObject.Parse(sut.CPH.GetGlobalVar<string>("GIVEAWAY_state_json", true));
+                AssertEqual(3, s5["Participants"][0]["Tickets"].Value<int>(), "!join 3 with U+E0000 must parse as 3 tickets");
+
+                sut.CPH.Args.Clear();
+                sut.CPH.Args["command"] = "!giveaway";
+                sut.CPH.Args["rawInput"] = "!giveaway cancel";
+                sut.HandleGiveawayCommand();
+                JObject s6 = JObject.Parse(sut.CPH.GetGlobalVar<string>("GIVEAWAY_state_json", true));
+                AssertEqual("IDLE", s6["Status"].ToString(), "rawInput with leading !giveaway prefix must still dispatch cancel");
+            });
         }
         finally
         {

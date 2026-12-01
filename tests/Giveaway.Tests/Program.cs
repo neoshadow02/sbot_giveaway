@@ -168,8 +168,8 @@ public class TestableCPHInline : CPHInline
     public Func<string, int, string> MockFetchReleaseJson;
     public Func<string, int, string> MockDownloadImport;
     public Func<string, string, string, int, Tuple<int, string>> MockStreamElementsHttp;
-    public string MockUpdateDir;
-    public string MockDataDir;
+    public string MockPluginRootDir;
+    public Func<string, string, bool> MockCreateReadmeShortcut;
     public string MockStreamElementsJwt = "";
     public bool MockClipboardResult = true;
     public string LastClipboardText;
@@ -184,10 +184,15 @@ public class TestableCPHInline : CPHInline
         RequestedDownloadUrls.Add(rawUrl);
         return MockDownloadImport != null ? MockDownloadImport(rawUrl, timeoutMs) : null;
     }
-    protected override string GetUpdateOutputDirectory()
-        => !string.IsNullOrEmpty(MockUpdateDir) ? MockUpdateDir : base.GetUpdateOutputDirectory();
-    protected override string GetDataDirectory()
-        => !string.IsNullOrEmpty(MockDataDir) ? MockDataDir : base.GetDataDirectory();
+    protected override string GetPluginRootDirectory()
+        => !string.IsNullOrEmpty(MockPluginRootDir) ? MockPluginRootDir : base.GetPluginRootDirectory();
+    protected override bool TryCreatePluginReadmeShortcut(string pluginRoot, string repoUrl)
+        => MockCreateReadmeShortcut != null ? MockCreateReadmeShortcut(pluginRoot, repoUrl) : false;
+    public string TestGetPluginRootDirectory() => GetPluginRootDirectory();
+    public string TestGetDataDirectory() => GetDataDirectory();
+    public string TestGetUpdateVersionDirectory(string ver) => GetUpdateVersionDirectory(ver);
+    public string TestGetOptionalGitHubToken() => GetOptionalGitHubToken();
+    public string TestGetOptionalStreamElementsJwt() => GetOptionalStreamElementsJwt();
     protected override string GetOptionalStreamElementsJwt()
         => !string.IsNullOrEmpty(MockStreamElementsJwt) ? MockStreamElementsJwt : base.GetOptionalStreamElementsJwt();
     protected override bool TryCopyToClipboard(string text)
@@ -261,8 +266,7 @@ public class Program
     private static TestableCPHInline CreateSut(string tempDir, string lang = "de")
     {
         var sut = new TestableCPHInline();
-        sut.MockUpdateDir = Path.Combine(tempDir, "Giveaway_Updates");
-        sut.MockDataDir = Path.Combine(tempDir, "Giveaway_Data");
+        sut.MockPluginRootDir = Path.Combine(Path.Combine(tempDir, "plugins"), "sbot_giveaway");
         sut.CPH.Globals["GIVEAWAY_giveawayCheckForUpdates"] = "false";
         sut.CPH.Globals["GIVEAWAY_giveawayLanguage"] = lang;
         sut.CPH.Globals["GIVEAWAY_giveawayDrawDurationMs"] = "0";
@@ -287,8 +291,6 @@ public class Program
     {
         string tempDir = Path.Combine(Path.GetTempPath(), "sbot_giveaway_tests_" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(tempDir);
-        Directory.CreateDirectory(Path.Combine(tempDir, "Giveaway_Updates"));
-        Directory.CreateDirectory(Path.Combine(tempDir, "Giveaway_Data"));
 
         try
         {
@@ -651,7 +653,7 @@ public class Program
                 sut.CheckUpdateManual();
                 AssertTrue(sut.CPH.SentMessages[0].Contains("v1.2.0"), "Twitch broadcaster via broadcastUserId must succeed");
 
-                // Download default -> update.sb, chat path MUST NOT leak absolute C:\ or /tmp path!
+                // Download default -> plugins\sbot_giveaway\updates\version\1.2.0\update.sb, chat path MUST NOT leak absolute C:\ or /tmp path!
                 sut.CPH.SentMessages.Clear();
                 sut.CPH.Args.Clear();
                 sut.CPH.Args["userId"] = "999000";
@@ -659,7 +661,9 @@ public class Program
                 sut.CPH.Args["commandSource"] = "twitch"; // triggers TwitchGetBroadcaster() fallback!
                 sut.DownloadUpdate();
                 AssertTrue(sut.RequestedDownloadUrls[0].EndsWith("/v1.2.0/update.sb"), "Default download must fetch update.sb");
-                AssertTrue(sut.CPH.SentMessages[0].Contains("update_v1.2.0.sb"), "Success message expected");
+                string expectedUpdateFile = Path.Combine(sut.TestGetUpdateVersionDirectory("1.2.0"), "update.sb");
+                AssertTrue(File.Exists(expectedUpdateFile), "update.sb must be saved to plugins/sbot_giveaway/updates/version/1.2.0/update.sb");
+                AssertTrue(sut.CPH.SentMessages[0].Contains("update.sb"), "Success message expected");
                 AssertTrue(!sut.CPH.SentMessages[0].Contains(tempDir), "Chat message must NOT expose full local filesystem path!");
 
                 // Fallback to import.sb when update.sb missing
@@ -668,6 +672,8 @@ public class Program
                 sut.DownloadUpdate();
                 AssertEqual(2, sut.RequestedDownloadUrls.Count, "Should fall back to import.sb");
                 AssertTrue(sut.RequestedDownloadUrls[1].EndsWith("/v1.2.0/import.sb"), "Fallback URL must be import.sb");
+                string expectedImportFile = Path.Combine(sut.TestGetUpdateVersionDirectory("1.2.0"), "import.sb");
+                AssertTrue(File.Exists(expectedImportFile), "Fallback import.sb must be saved to plugins/sbot_giveaway/updates/version/1.2.0/import.sb");
 
                 // Explicit 'full' flag downloads import.sb directly
                 sut.RequestedDownloadUrls.Clear();
@@ -675,6 +681,44 @@ public class Program
                 sut.DownloadUpdate();
                 AssertEqual(1, sut.RequestedDownloadUrls.Count, "Full flag should request import.sb directly");
                 AssertTrue(sut.RequestedDownloadUrls[0].EndsWith("/v1.2.0/import.sb"), "Full flag URL must be import.sb");
+            });
+
+            // 8b. Unified Plugin Structure: readme.lnk / readme.url fallback & data\* token files
+            RunTest("UnifiedPluginDir_ReadmeLinkFallback_And_DataTokens", () =>
+            {
+                // Case 1: TryCreatePluginReadmeShortcut fails -> readme.url fallback created
+                string isolatedRoot1 = Path.Combine(tempDir, "iso_url_" + Guid.NewGuid().ToString("N"));
+                var sut1 = CreateSut(isolatedRoot1, "de");
+                sut1.MockCreateReadmeShortcut = (root, url) => false;
+                sut1.InitGiveaway();
+                string urlFallbackPath = Path.Combine(sut1.TestGetPluginRootDirectory(), "readme.url");
+                AssertTrue(File.Exists(urlFallbackPath), "readme.url fallback must be created when shortcut fails");
+                string urlContent = File.ReadAllText(urlFallbackPath, Encoding.UTF8);
+                AssertTrue(urlContent.Contains("URL=https://github.com/neoshadow02/sbot_giveaway"), "readme.url must point to GitHub repo");
+
+                // Case 2: TryCreatePluginReadmeShortcut succeeds -> readme.lnk created, no readme.url
+                string isolatedRoot2 = Path.Combine(tempDir, "iso_lnk_" + Guid.NewGuid().ToString("N"));
+                var sut2 = CreateSut(isolatedRoot2, "de");
+                string capturedUrl = null;
+                sut2.MockCreateReadmeShortcut = (root, url) =>
+                {
+                    capturedUrl = url;
+                    File.WriteAllText(Path.Combine(root, "readme.lnk"), "MOCK_LNK");
+                    return true;
+                };
+                sut2.CheckForUpdate();
+                AssertEqual("https://github.com/neoshadow02/sbot_giveaway", capturedUrl, "Shortcut URL");
+                AssertTrue(File.Exists(Path.Combine(sut2.TestGetPluginRootDirectory(), "readme.lnk")), "readme.lnk must exist");
+                AssertTrue(!File.Exists(Path.Combine(sut2.TestGetPluginRootDirectory(), "readme.url")), "readme.url must not be created when readme.lnk succeeds");
+
+                // Case 3: Data directory holds both github_token.txt and streamelements_jwt.txt
+                string dataDir = sut2.TestGetDataDirectory();
+                AssertTrue(dataDir.Replace('\\', '/').EndsWith("/plugins/sbot_giveaway/data"), "Data dir must be plugins/sbot_giveaway/data");
+                Directory.CreateDirectory(dataDir);
+                File.WriteAllText(Path.Combine(dataDir, "github_token.txt"), "ghp_test_token_123\r\n");
+                File.WriteAllText(Path.Combine(dataDir, "streamelements_jwt.txt"), "se_jwt_test_456\r\n");
+                AssertEqual("ghp_test_token_123", sut2.TestGetOptionalGitHubToken(), "GitHub token must be read from plugins/sbot_giveaway/data/github_token.txt");
+                AssertEqual("se_jwt_test_456", sut2.TestGetOptionalStreamElementsJwt(), "SE JWT must be read from plugins/sbot_giveaway/data/streamelements_jwt.txt");
             });
 
             // 9. Chat injection sanitization

@@ -344,7 +344,7 @@ def build_settings_config_action():
 
     sub_actions = [
         make_comment(
-            "Configure Giveaway settings below. For StreamElements JWT, NEVER paste tokens here — place JWT in <Streamer.bot>\\Giveaway_Data\\streamelements_jwt.txt (or env var SBOT_GIVEAWAY_SE_JWT).",
+            "Configure Giveaway settings below. For StreamElements JWT, NEVER paste tokens here — place JWT in <Streamer.bot>\\plugins\\sbot_giveaway\\data\\streamelements_jwt.txt (or env var SBOT_GIVEAWAY_SE_JWT).",
             "#80FF00",
             stable_guid("cfg:header_comment"),
             0,

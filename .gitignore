@@ -8,11 +8,9 @@ TestResults/
 __pycache__/
 *.pyc
 
-# Local secrets & tokens (NEVER commit!)
+# Local secrets, tokens & plugin runtime folder (NEVER commit!)
+plugins/
 github_token.txt
-*_Updates/github_token.txt
-Giveaway_Updates/
 streamelements_jwt.txt
-Giveaway_Data/
 *.env
 .env*

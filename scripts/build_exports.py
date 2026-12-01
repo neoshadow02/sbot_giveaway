@@ -255,6 +255,7 @@ def build_settings_config_action():
                 ("giveawayAutoDrawOnClose", "true"),
                 ("giveawayDrawDurationMs", "6500"),
                 ("giveawayOverlayAutoShow", "true"),
+                ("giveawayOverlayAutoHideSec", "30"),
                 ("giveawayJoinCommand", "!join"),
                 ("giveawayWinnerActionName", ""),
                 ("giveawayTickTimerId", TICK_TIMER_ID),

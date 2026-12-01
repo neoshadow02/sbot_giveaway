@@ -731,6 +731,52 @@ public class Program
                 AssertEqual("OPEN", s["Status"].ToString());
                 AssertEqual("Titel vom Giveaway", s["Prize"].ToString());
             });
+
+            // 11. Overlay Auto-Hide after Close & after Claim (and disabled when 0)
+            RunTest("AutoHide_AfterClose_And_AfterClaim_And_DisabledWhenZero", () =>
+            {
+                var sut = CreateSut(tempDir, "de");
+                sut.CPH.Globals["GIVEAWAY_giveawayTicketCost"] = "0";
+                sut.CPH.Globals["GIVEAWAY_giveawayAutoDrawOnClose"] = "false";
+                sut.CPH.Globals["GIVEAWAY_giveawayOverlayAutoHideSec"] = "30";
+
+                // Open & close without auto-draw -> schedules 30s auto-hide
+                sut.CPH.Args["rawInput"] = "open 5 Rupee Bag";
+                sut.HandleGiveawayCommand();
+                AssertEqual(true, sut.CPH.GetGlobalVar<bool>("GIVEAWAY_overlay_visible", true));
+
+                sut.CPH.Args["rawInput"] = "close";
+                sut.HandleGiveawayCommand();
+                AssertTrue(sut.CPH.TimerStates["d7a807d4-37f7-5b15-9942-34a1c3f90b10"], "Tick timer must stay enabled for auto-hide");
+
+                // After 20s -> still visible
+                sut.FakeUtcNow = sut.FakeUtcNow.AddSeconds(20);
+                sut.TimerTick();
+                AssertEqual(true, sut.CPH.GetGlobalVar<bool>("GIVEAWAY_overlay_visible", true), "Should still be visible at 20s");
+
+                // After +11s (31s total) -> hidden + GIVEAWAY_HIDE broadcasted + timer disabled
+                sut.CPH.Broadcasts.Clear();
+                sut.FakeUtcNow = sut.FakeUtcNow.AddSeconds(11);
+                sut.TimerTick();
+                AssertEqual(false, sut.CPH.GetGlobalVar<bool>("GIVEAWAY_overlay_visible", true), "Should auto-hide at 31s");
+                AssertTrue(sut.CPH.Broadcasts.Count == 1 && sut.CPH.Broadcasts[0].Contains("GIVEAWAY_HIDE"), "GIVEAWAY_HIDE broadcast expected");
+                AssertEqual(false, sut.CPH.TimerStates["d7a807d4-37f7-5b15-9942-34a1c3f90b10"], "Tick timer should disable after auto-hide");
+
+                // Now test instant win (requireClaim=false) with AutoHide=0 -> stays visible, timer disabled
+                sut.CPH.Globals["GIVEAWAY_giveawayOverlayAutoHideSec"] = "0";
+                sut.CPH.Globals["GIVEAWAY_giveawayRequireClaim"] = "false";
+                sut.CPH.Args["rawInput"] = "reset";
+                sut.HandleGiveawayCommand();
+                sut.CPH.Args["rawInput"] = "open 5 Boomerang";
+                sut.HandleGiveawayCommand();
+                SetUserArgs(sut.CPH, "801", "saria", "Saria", "1");
+                sut.JoinGiveaway();
+                sut.CPH.Args.Clear();
+                sut.CPH.Args["rawInput"] = "draw";
+                sut.HandleGiveawayCommand();
+                AssertEqual(true, sut.CPH.GetGlobalVar<bool>("GIVEAWAY_overlay_visible", true), "Overlay stays visible when AutoHideSec=0");
+                AssertEqual(false, sut.CPH.TimerStates["d7a807d4-37f7-5b15-9942-34a1c3f90b10"], "Tick timer disabled when AutoHideSec=0");
+            });
         }
         finally
         {

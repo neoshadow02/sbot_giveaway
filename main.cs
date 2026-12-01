@@ -16,7 +16,7 @@ public class CPHInline
     // =========================================================================
     // PROJECT & UPDATE CONSTANTS
     // =========================================================================
-    private const string ScriptVersion = "1.0.1";
+    private const string ScriptVersion = "1.0.2";
     private const string GitHubRepoOwner = "neoshadow02";
     private const string GitHubRepoName = "sbot_giveaway";
     private const string GitHubLatestReleaseUrl = "https://api.github.com/repos/" + GitHubRepoOwner + "/" + GitHubRepoName + "/releases/latest";
@@ -63,6 +63,7 @@ public class CPHInline
     private const string VarAutoDrawOnClose = GlobalPrefix + "giveawayAutoDrawOnClose";
     private const string VarDrawDurationMs = GlobalPrefix + "giveawayDrawDurationMs";
     private const string VarOverlayAutoShow = GlobalPrefix + "giveawayOverlayAutoShow";
+    private const string VarOverlayAutoHideSec = GlobalPrefix + "giveawayOverlayAutoHideSec";
     private const string VarWinnerActionName = GlobalPrefix + "giveawayWinnerActionName";
     private const string VarJoinCommand = GlobalPrefix + "giveawayJoinCommand";
     private const string VarTickTimerId = GlobalPrefix + "giveawayTickTimerId";
@@ -249,6 +250,7 @@ public class CPHInline
         public string StartedUtc { get; set; }
         public string EndUtc { get; set; }
         public string ClaimDeadlineUtc { get; set; }
+        public string OverlayHideUtc { get; set; }
         public List<GiveawayParticipant> Participants { get; set; }
         public List<string> DrawnUserKeys { get; set; }
         public List<int> SentReminders { get; set; }
@@ -916,6 +918,8 @@ public class CPHInline
             return true;
         }
 
+        bool autoDraw = IsConfigBoolTrue("giveawayAutoDrawOnClose", VarAutoDrawOnClose, true);
+        int autoHideSec = GetConfigInt("giveawayOverlayAutoHideSec", VarOverlayAutoHideSec, 30, 0, 3600);
         GiveawayState state;
         int totalTickets;
         double totalWeight;
@@ -931,11 +935,14 @@ public class CPHInline
 
             state.Status = "CLOSED";
             state.EndUtc = "";
+            state.OverlayHideUtc = (!autoDraw && autoHideSec > 0)
+                ? GetUtcNow().AddSeconds(autoHideSec).ToString("o", CultureInfo.InvariantCulture)
+                : "";
             SaveStateUnsafe(state);
             ComputePoolTotals(state, out totalTickets, out totalWeight);
         }
 
-        SetTickTimerEnabled(false);
+        SetTickTimerEnabled(!autoDraw && autoHideSec > 0);
         BroadcastStateEvent("GIVEAWAY_STATE", state, lang);
 
         SafeSendMessage(Msg("langMsgClosed", lang)
@@ -943,7 +950,7 @@ public class CPHInline
             .Replace("%participants%", state.Participants.Count.ToString(CultureInfo.InvariantCulture))
             .Replace("%tickets%", totalTickets.ToString(CultureInfo.InvariantCulture)));
 
-        if (IsConfigBoolTrue("giveawayAutoDrawOnClose", VarAutoDrawOnClose, true))
+        if (autoDraw)
         {
             return DrawWinnerInternal(lang, false, triggeredByTimer);
         }
@@ -990,6 +997,7 @@ public class CPHInline
         }
 
         int drawDurationMs = GetConfigInt("giveawayDrawDurationMs", VarDrawDurationMs, 6500, 0, 20000);
+        int autoHideSec = GetConfigInt("giveawayOverlayAutoHideSec", VarOverlayAutoHideSec, 30, 0, 3600);
         GiveawayState state;
         GiveawayWinner winner;
         List<object> reelEntries;
@@ -1012,8 +1020,11 @@ public class CPHInline
             {
                 state.Status = "CLOSED";
                 state.EndUtc = "";
+                state.OverlayHideUtc = autoHideSec > 0
+                    ? GetUtcNow().AddSeconds(autoHideSec).ToString("o", CultureInfo.InvariantCulture)
+                    : "";
                 SaveStateUnsafe(state);
-                SetTickTimerEnabled(false);
+                SetTickTimerEnabled(autoHideSec > 0);
                 BroadcastStateEvent("GIVEAWAY_STATE", state, lang);
                 SafeSendMessage(Msg("langMsgNoParticipants", lang).Replace("%prize%", state.Prize));
                 return true;
@@ -1041,8 +1052,11 @@ public class CPHInline
             {
                 state.Status = "CLOSED";
                 state.ClaimDeadlineUtc = "";
+                state.OverlayHideUtc = autoHideSec > 0
+                    ? GetUtcNow().AddSeconds(autoHideSec).ToString("o", CultureInfo.InvariantCulture)
+                    : "";
                 SaveStateUnsafe(state);
-                SetTickTimerEnabled(false);
+                SetTickTimerEnabled(autoHideSec > 0);
                 BroadcastStateEvent("GIVEAWAY_STATE", state, lang);
                 SafeSendMessage(Msg(isReroll ? "langMsgNoEligibleReroll" : "langMsgNoParticipants", lang).Replace("%prize%", state.Prize));
                 return true;
@@ -1070,6 +1084,7 @@ public class CPHInline
             state.Status = "DRAWING";
             state.EndUtc = "";
             state.ClaimDeadlineUtc = "";
+            state.OverlayHideUtc = "";
             state.CurrentWinner = winner;
             if (!drawnLookup.ContainsKey(picked.UserKey))
                 state.DrawnUserKeys.Add(picked.UserKey);
@@ -1105,12 +1120,16 @@ public class CPHInline
             {
                 live.Status = "PENDING_CLAIM";
                 live.ClaimDeadlineUtc = GetUtcNow().AddSeconds(live.ClaimTimeoutSec).ToString("o", CultureInfo.InvariantCulture);
+                live.OverlayHideUtc = "";
             }
             else
             {
                 live.Status = "CLAIMED";
                 live.CurrentWinner.Claimed = true;
                 live.ClaimDeadlineUtc = "";
+                live.OverlayHideUtc = autoHideSec > 0
+                    ? GetUtcNow().AddSeconds(autoHideSec).ToString("o", CultureInfo.InvariantCulture)
+                    : "";
             }
 
             SaveStateUnsafe(live);
@@ -1131,6 +1150,7 @@ public class CPHInline
         }
         else
         {
+            SetTickTimerEnabled(autoHideSec > 0);
             BroadcastClaimEvent(finalState, winner, lang);
             SafeSendMessage(Msg("langMsgWinnerInstant", lang)
                 .Replace("%user%", winner.DisplayName)
@@ -1157,6 +1177,7 @@ public class CPHInline
             if (string.IsNullOrEmpty(userLogin)) userLogin = displayName.ToLowerInvariant();
             string commandUsed = GetArgString("command");
             string messageText = GetArgString("rawInput");
+            int autoHideSec = GetConfigInt("giveawayOverlayAutoHideSec", VarOverlayAutoHideSec, 30, 0, 3600);
 
             GiveawayState claimedState = null;
             GiveawayWinner claimedWinner = null;
@@ -1186,12 +1207,15 @@ public class CPHInline
                 state.Status = "CLAIMED";
                 state.CurrentWinner.Claimed = true;
                 state.ClaimDeadlineUtc = "";
+                state.OverlayHideUtc = autoHideSec > 0
+                    ? GetUtcNow().AddSeconds(autoHideSec).ToString("o", CultureInfo.InvariantCulture)
+                    : "";
                 SaveStateUnsafe(state);
                 claimedState = state;
                 claimedWinner = state.CurrentWinner;
             }
 
-            SetTickTimerEnabled(false);
+            SetTickTimerEnabled(autoHideSec > 0);
             BroadcastClaimEvent(claimedState, claimedWinner, lang);
 
             SafeSendMessage(Msg("langMsgClaimed", lang)
@@ -1322,6 +1346,7 @@ public class CPHInline
             DateTime nowUtc = GetUtcNow();
             bool shouldAutoClose = false;
             bool shouldClaimTimeout = false;
+            bool shouldAutoHide = false;
             int reminderToAnnounce = -1;
             string reminderPrize = "";
             string reminderCmd = "!join";
@@ -1375,6 +1400,16 @@ public class CPHInline
                         SaveStateUnsafe(state);
                     }
                 }
+                else if ((state.Status == "CLOSED" || state.Status == "CLAIMED") &&
+                         TryParseIsoUtc(state.OverlayHideUtc, out DateTime hideUtc))
+                {
+                    if (nowUtc >= hideUtc)
+                    {
+                        state.OverlayHideUtc = "";
+                        SaveStateUnsafe(state);
+                        shouldAutoHide = true;
+                    }
+                }
                 else
                 {
                     SetTickTimerEnabled(false);
@@ -1395,9 +1430,16 @@ public class CPHInline
                 return CloseGiveawayInternal(lang, true);
             }
 
-            if (shouldClaimTimeout && expiredWinner != null)
+            if (shouldAutoHide)
             {
                 SetTickTimerEnabled(false);
+                CPH.SetGlobalVar(VarOverlayVisible, false, true);
+                BroadcastHideEvent(lang);
+                return true;
+            }
+
+            if (shouldClaimTimeout && expiredWinner != null)
+            {
                 bool autoReroll = IsConfigBoolTrue("giveawayAutoRerollOnClaimTimeout", VarAutoRerollOnClaimTimeout, false);
                 BroadcastClaimTimeoutEvent(expiredPrize, expiredWinner, autoReroll, lang);
 
@@ -1407,7 +1449,27 @@ public class CPHInline
 
                 if (autoReroll)
                 {
+                    SetTickTimerEnabled(false);
                     return DrawWinnerInternal(lang, true, true);
+                }
+
+                int autoHideSec = GetConfigInt("giveawayOverlayAutoHideSec", VarOverlayAutoHideSec, 30, 0, 3600);
+                if (autoHideSec > 0)
+                {
+                    lock (StateLock)
+                    {
+                        GiveawayState s = LoadStateUnsafe();
+                        if (s.Status == "CLOSED")
+                        {
+                            s.OverlayHideUtc = GetUtcNow().AddSeconds(autoHideSec).ToString("o", CultureInfo.InvariantCulture);
+                            SaveStateUnsafe(s);
+                        }
+                    }
+                    SetTickTimerEnabled(true);
+                }
+                else
+                {
+                    SetTickTimerEnabled(false);
                 }
             }
         }
@@ -1518,11 +1580,20 @@ public class CPHInline
             return true;
         }
 
+        GiveawayState state;
+        lock (StateLock)
+        {
+            state = LoadStateUnsafe();
+            if (!string.IsNullOrEmpty(state.OverlayHideUtc))
+            {
+                state.OverlayHideUtc = "";
+                SaveStateUnsafe(state);
+            }
+        }
+
         CPH.SetGlobalVar(VarOverlayVisible, visible, true);
         if (visible)
         {
-            GiveawayState state;
-            lock (StateLock) { state = LoadStateUnsafe(); }
             BroadcastStateEvent("GIVEAWAY_STATE", state, lang);
         }
         else
@@ -3483,6 +3554,7 @@ public class CPHInline
         SyncArgIfPresent("giveawayAutoDrawOnClose", VarAutoDrawOnClose);
         SyncArgIfPresent("giveawayDrawDurationMs", VarDrawDurationMs);
         SyncArgIfPresent("giveawayOverlayAutoShow", VarOverlayAutoShow);
+        SyncArgIfPresent("giveawayOverlayAutoHideSec", VarOverlayAutoHideSec);
         SyncArgIfPresent("giveawayWinnerActionName", VarWinnerActionName);
         SyncArgIfPresent("giveawayJoinCommand", VarJoinCommand);
         SyncArgIfPresent("giveawayTickTimerId", VarTickTimerId);

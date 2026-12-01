@@ -48,6 +48,7 @@ TICK_TIMER_ACTION_ID = stable_guid("action:tick_timer")
 
 # Matches DefaultTickTimerId in main.cs!
 TICK_TIMER_ID = "d7a807d4-37f7-5b15-9942-34a1c3f90b10"
+TICK_TIMER_QUEUE_ID = stable_guid("queue:giveaway_timer")
 
 PORTABLE_REFERENCES = [
     r"C:\Windows\Microsoft.NET\Framework64\v4.0.30319\mscorlib.dll",
@@ -145,13 +146,22 @@ def make_exec_method(method: str, guid: str, index: int, parent_id=None):
     }
 
 
-def make_action(action_id: str, name: str, sub_actions: list, triggers: list = None, group: str = "[Giveaway] 00 - Core & Settings"):
+def make_action(
+    action_id: str,
+    name: str,
+    sub_actions: list,
+    triggers: list = None,
+    group: str = "[Giveaway] 00 - Core & Settings",
+    queue_id: str = "00000000-0000-0000-0000-000000000000",
+    exclude_from_history: bool = False,
+    exclude_from_pending: bool = False,
+):
     return {
         "id": action_id,
-        "queue": "00000000-0000-0000-0000-000000000000",
+        "queue": queue_id,
         "enabled": True,
-        "excludeFromHistory": False,
-        "excludeFromPending": False,
+        "excludeFromHistory": exclude_from_history,
+        "excludeFromPending": exclude_from_pending,
         "name": name,
         "group": group,
         "alwaysRun": False,
@@ -591,11 +601,22 @@ def build_export_objects(main_cs_bytes: bytes, version: str):
             action_id=TICK_TIMER_ACTION_ID,
             name="[Giveaway] Tick Timer",
             group="[Giveaway] 02 - Mod & Control",
+            queue_id=TICK_TIMER_QUEUE_ID,
+            exclude_from_history=True,
+            exclude_from_pending=True,
             triggers=[make_timer_trigger(TICK_TIMER_ID, stable_guid("trig:tick_timer"))],
             sub_actions=[
                 make_exec_method("TimerTick", stable_guid("sub:tick_exec"), 0),
             ],
         ),
+    ]
+
+    queues = [
+        {
+            "id": TICK_TIMER_QUEUE_ID,
+            "name": "Giveaway Timer",
+            "blocking": True,
+        }
     ]
 
     full_import = {
@@ -609,7 +630,7 @@ def build_export_objects(main_cs_bytes: bytes, version: str):
         },
         "data": {
             "actions": actions,
-            "queues": [],
+            "queues": queues,
             "commands": commands,
             "websocketServers": [],
             "websocketClients": [],

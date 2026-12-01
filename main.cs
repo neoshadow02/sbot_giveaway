@@ -16,7 +16,7 @@ public class CPHInline
     // =========================================================================
     // PROJECT & UPDATE CONSTANTS
     // =========================================================================
-    private const string ScriptVersion = "1.0.0";
+    private const string ScriptVersion = "1.0.1";
     private const string GitHubRepoOwner = "neoshadow02";
     private const string GitHubRepoName = "sbot_giveaway";
     private const string GitHubLatestReleaseUrl = "https://api.github.com/repos/" + GitHubRepoOwner + "/" + GitHubRepoName + "/releases/latest";
@@ -316,6 +316,7 @@ public class CPHInline
 
                 case "open":
                 case "start":
+                case "create":
                     return OpenGiveawayInternal(lang, rest);
 
                 case "close":
@@ -403,25 +404,53 @@ public class CPHInline
         int durationMin = GetConfigInt("giveawayDefaultDurationMin", VarDefaultDurationMin, 5, 0, 1440);
         string prize = GetConfigString("giveawayDefaultPrize", VarDefaultPrize, "Mystery Prize");
 
-        // Optional inline syntax: !giveaway open [minutes] [prize...]
+        // Optional inline syntax:
+        //   !giveaway create "Titel vom Giveaway"
+        //   !giveaway create "Titel vom Giveaway" 10
+        //   !giveaway open 10 "Titel vom Giveaway"
+        //   !giveaway open 10 Titel vom Giveaway
         if (!string.IsNullOrWhiteSpace(inputArgs))
         {
             string trimmed = inputArgs.Trim();
-            int firstSpace = trimmed.IndexOf(' ');
-            string firstToken = firstSpace > 0 ? trimmed.Substring(0, firstSpace) : trimmed;
-            if (int.TryParse(firstToken, NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsedMin) && parsedMin >= 0 && parsedMin <= 1440)
+            char firstChar = trimmed[0];
+            if (firstChar == '"' || firstChar == '\'' || firstChar == '\u201E' || firstChar == '\u201C')
             {
-                durationMin = parsedMin;
-                if (firstSpace > 0)
+                char closeChar = firstChar == '\u201E' ? '\u201C' : (firstChar == '\u201C' ? '\u201D' : firstChar);
+                int closeIdx = trimmed.IndexOf(closeChar, 1);
+                if (closeIdx > 1)
                 {
-                    string remainder = trimmed.Substring(firstSpace + 1).Trim();
-                    if (!string.IsNullOrEmpty(remainder))
-                        prize = remainder;
+                    prize = trimmed.Substring(1, closeIdx - 1).Trim();
+                    string trailing = trimmed.Substring(closeIdx + 1).Trim();
+                    if (!string.IsNullOrEmpty(trailing) &&
+                        int.TryParse(trailing.Split(' ')[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int trailingMin) &&
+                        trailingMin >= 0 && trailingMin <= 1440)
+                    {
+                        durationMin = trailingMin;
+                    }
+                }
+                else
+                {
+                    prize = StripSurroundingQuotes(trimmed);
                 }
             }
             else
             {
-                prize = trimmed;
+                int firstSpace = trimmed.IndexOf(' ');
+                string firstToken = firstSpace > 0 ? trimmed.Substring(0, firstSpace) : trimmed;
+                if (int.TryParse(firstToken, NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsedMin) && parsedMin >= 0 && parsedMin <= 1440)
+                {
+                    durationMin = parsedMin;
+                    if (firstSpace > 0)
+                    {
+                        string remainder = StripSurroundingQuotes(trimmed.Substring(firstSpace + 1).Trim());
+                        if (!string.IsNullOrEmpty(remainder))
+                            prize = remainder;
+                    }
+                }
+                else
+                {
+                    prize = StripSurroundingQuotes(trimmed);
+                }
             }
         }
 
@@ -2648,12 +2677,21 @@ public class CPHInline
         return IsConnectedTwitchBroadcaster(userId, effectiveLogin, userDisplay);
     }
 
+    private bool IsTwitchOrWhisperSource()
+    {
+        string source = GetArgString("commandSource").ToLowerInvariant();
+        return string.IsNullOrEmpty(source) ||
+               source == "twitch" ||
+               source == "twitchwhisper" ||
+               source == "whisper" ||
+               source.Contains("twitch");
+    }
+
     protected virtual bool IsConnectedTwitchBroadcaster(string userId, string userLogin, string userDisplay)
     {
         try
         {
-            string source = GetArgString("commandSource").ToLowerInvariant();
-            if (!string.IsNullOrEmpty(source) && source != "twitch")
+            if (!IsTwitchOrWhisperSource())
                 return false;
 
             var bc = CPH.TwitchGetBroadcaster();
@@ -2685,9 +2723,66 @@ public class CPHInline
             return true;
 
         string role = GetArgString("role");
-        return role == "3" ||
-               string.Equals(role, "moderator", StringComparison.OrdinalIgnoreCase) ||
-               string.Equals(role, "mod", StringComparison.OrdinalIgnoreCase);
+        if (role == "3" ||
+            string.Equals(role, "moderator", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(role, "mod", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        // Twitch Whisper fallback: Whisper events do NOT carry chat badges (%isModerator% / %role% are absent).
+        // Verify channel moderator status directly against Streamer.bot's Twitch user cache/API.
+        string userId = GetArgString("userId");
+        string userLogin = GetArgString("userName");
+        if (string.IsNullOrEmpty(userLogin)) userLogin = GetArgString("user");
+        return IsConnectedTwitchModerator(userId, userLogin);
+    }
+
+    protected virtual bool IsConnectedTwitchModerator(string userId, string userLogin)
+    {
+        try
+        {
+            if (!IsTwitchOrWhisperSource())
+                return false;
+
+            if (!string.IsNullOrEmpty(userId))
+            {
+                var info = CPH.TwitchGetUserInfoById(userId);
+                if (info != null)
+                    return info.IsModerator;
+            }
+
+            if (!string.IsNullOrEmpty(userLogin))
+            {
+                var info = CPH.TwitchGetUserInfoByLogin(userLogin);
+                if (info != null)
+                    return info.IsModerator;
+            }
+        }
+        catch (Exception ex)
+        {
+            CPH.LogWarn($"{LogTag} Twitch moderator lookup fallback failed: {SanitizeLogText(ex.Message)}");
+        }
+        return false;
+    }
+
+    private string StripSurroundingQuotes(string raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return "";
+        string s = raw.Trim();
+        if (s.Length >= 2)
+        {
+            char first = s[0];
+            char last = s[s.Length - 1];
+            if ((first == '"' && last == '"') ||
+                (first == '\'' && last == '\'') ||
+                (first == '\u201E' && last == '\u201C') ||
+                (first == '\u201C' && last == '\u201D'))
+            {
+                return s.Substring(1, s.Length - 2).Trim();
+            }
+        }
+        return s;
     }
 
     private bool HasBroadcasterPermission(out string userName)

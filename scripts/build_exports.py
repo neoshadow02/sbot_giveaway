@@ -163,7 +163,7 @@ def make_action(action_id: str, name: str, sub_actions: list, triggers: list = N
     }
 
 
-def make_command(cmd_id: str, command_text: str, group: str = "[Giveaway]"):
+def make_command(cmd_id: str, command_text: str, group: str = "[Giveaway]", sources: int = 3):
     return {
         "id": cmd_id,
         "name": command_text.splitlines()[0],
@@ -175,7 +175,7 @@ def make_command(cmd_id: str, command_text: str, group: str = "[Giveaway]"):
         "location": 0,
         "ignoreBotAccount": True,
         "ignoreInternal": True,
-        "sources": 3,
+        "sources": sources,
         "persistCounter": False,
         "persistUserCounter": False,
         "caseSensitive": False,
@@ -487,7 +487,7 @@ def build_export_objects(main_cs_bytes: bytes, version: str):
         make_command(cmd_join_id, "!join\r\n!enter", "[Giveaway]"),
         make_command(cmd_claim_id, "!claim", "[Giveaway]"),
         make_command(cmd_tickets_id, "!tickets\r\n!mychance", "[Giveaway]"),
-        make_command(cmd_control_id, "!giveaway", "[Giveaway]"),
+        make_command(cmd_control_id, "!giveaway", "[Giveaway]", sources=7),
         make_command(cmd_update_id, "!giveawayUpdate", "[Giveaway]"),
         make_command(cmd_getupdate_id, "!giveawayGetUpdate", "[Giveaway]"),
     ]

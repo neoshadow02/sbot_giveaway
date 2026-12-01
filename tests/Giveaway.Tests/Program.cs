@@ -684,6 +684,53 @@ public class Program
                 sut.CheckUpdateManual();
                 AssertTrue(sut.CPH.SentMessages[0].Contains("https://github.com/neoshadow02/sbot_giveaway/releases/latest"), "Phishing URL must fall back");
             });
+
+            // 10. Twitch Whisper Mod detection + !giveaway create "Titel vom Giveaway"
+            RunTest("Whisper_ModCreate_QuotedTitle_And_NonModDenied", () =>
+            {
+                var sut = CreateSut(tempDir, "de");
+                sut.CPH.TwitchUsersById["7001"] = new MockTwitchUserInfo { UserId = "7001", UserLogin = "impa", UserName = "Impa", IsModerator = true };
+                sut.CPH.TwitchUsersById["7002"] = new MockTwitchUserInfo { UserId = "7002", UserLogin = "beedle", UserName = "Beedle", IsModerator = false };
+
+                // Non-mod viewer via Whisper -> denied!
+                sut.CPH.Args.Clear();
+                sut.CPH.Args["userId"] = "7002";
+                sut.CPH.Args["userName"] = "beedle";
+                sut.CPH.Args["user"] = "Beedle";
+                sut.CPH.Args["commandSource"] = "twitchWhisper";
+                sut.CPH.Args["rawInput"] = "create \"Fake Prize\"";
+                sut.HandleGiveawayCommand();
+                AssertTrue(sut.CPH.SentMessages[0].Contains("keine Berechtigung"), "Non-mod via whisper must be denied");
+
+                // Shared Chat guest with Mod status -> still denied!
+                sut.CPH.SentMessages.Clear();
+                sut.CPH.Args.Clear();
+                sut.CPH.Args["userId"] = "7001";
+                sut.CPH.Args["userName"] = "impa";
+                sut.CPH.Args["user"] = "Impa";
+                sut.CPH.Args["commandSource"] = "twitchWhisper";
+                sut.CPH.Args["isFromSharedChatGuest"] = true;
+                sut.CPH.Args["rawInput"] = "create \"Guest Prize\"";
+                sut.HandleGiveawayCommand();
+                AssertTrue(sut.CPH.SentMessages[0].Contains("keine Berechtigung"), "Shared Chat guest must be denied");
+
+                // Real Mod via Whisper (NO isModerator, NO role!) -> verified via TwitchGetUserInfoById -> opens giveaway with stripped quotes!
+                sut.CPH.SentMessages.Clear();
+                sut.CPH.Args.Clear();
+                sut.CPH.Args["userId"] = "7001";
+                sut.CPH.Args["userName"] = "impa";
+                sut.CPH.Args["user"] = "Impa";
+                sut.CPH.Args["commandSource"] = "twitchWhisper";
+                sut.CPH.Args["rawInput"] = "create \"Titel vom Giveaway\" 10";
+                sut.HandleGiveawayCommand();
+                AssertTrue(sut.CPH.SentMessages[0].Contains("Titel vom Giveaway"), "Giveaway should open with unquoted title");
+                AssertTrue(!sut.CPH.SentMessages[0].Contains("\"Titel vom Giveaway\""), "Surrounding quotes should be stripped");
+                AssertTrue(sut.CPH.SentMessages[0].Contains("10m"), "Trailing duration 10m should be parsed");
+
+                JObject s = JObject.Parse(sut.CPH.GetGlobalVar<string>("GIVEAWAY_state_json", true));
+                AssertEqual("OPEN", s["Status"].ToString());
+                AssertEqual("Titel vom Giveaway", s["Prize"].ToString());
+            });
         }
         finally
         {

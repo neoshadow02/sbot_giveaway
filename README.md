@@ -90,7 +90,7 @@ Alle lokalen Dateien dieses Plugins liegen einheitlich unter `<Streamer.bot-Ordn
 ```
 
 > [!TIP]
-> **Eigene Sounds für das BotW Giveaway-Overlay:** Nutzt du das optionale Giveaway-Overlay aus `sbot_overlay_zelda`, kannst du eigene Sound-Dateien (`tick.mp3` / `win.mp3`, alternativ `.wav` oder `.ogg`) unter `<Streamer.bot-Ordner>\plugins\sbot_overlay_zelda\data\overlay\sounds\giveaway\` ablegen – sie ersetzen den eingebauten Synthesizer automatisch (per `?volume=0.85` anpassbar oder `?sound=false` stumm schaltbar).
+> **Eigene Sounds für das BotW Giveaway-Overlay:** Nutzt du das optionale Giveaway-Overlay aus `sbot_overlay_zelda`, kannst du eigene Sound-Dateien (`tick.mp3` / `win.mp3`, alternativ `.wav` oder `.ogg`) unter `<Streamer.bot-Ordner>\plugins\sbot_overlay_zelda\data\assets\giveaway\` ablegen und einmal `[INIT] Initialize Overlay` ausführen – sie ersetzen den eingebauten Synthesizer automatisch (per `?volume=0.85` anpassbar oder `?sound=false` stumm schaltbar).
 
 ---
 

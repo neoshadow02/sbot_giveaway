@@ -91,7 +91,7 @@ def make_set_arg(var_name: str, value, guid: str, index: int, parent_id=None, en
     return {
         "variableName": var_name,
         "value": value,
-        "autoType": True,
+        "autoType": False,
         "id": guid,
         "weight": 0.0,
         "type": 123,

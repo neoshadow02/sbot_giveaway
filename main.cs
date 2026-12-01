@@ -16,7 +16,7 @@ public class CPHInline
     // =========================================================================
     // PROJECT & UPDATE CONSTANTS
     // =========================================================================
-    private const string ScriptVersion = "1.0.3";
+    private const string ScriptVersion = "1.0.4";
     private const string GitHubRepoOwner = "neoshadow02";
     private const string GitHubRepoName = "sbot_giveaway";
     private const string GitHubLatestReleaseUrl = "https://api.github.com/repos/" + GitHubRepoOwner + "/" + GitHubRepoName + "/releases/latest";
@@ -302,6 +302,7 @@ public class CPHInline
 
             string rawInput = ResolveCommandInput();
             string[] tokens = rawInput.Split(new char[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+            CPH.LogInfo($"{LogTag} v{ScriptVersion} HandleGiveawayCommand: resolved='{SanitizeLogText(rawInput)}' (tokens={tokens.Length}, argsCount={(args != null ? args.Count : -1)})");
             if (tokens.Length == 0)
             {
                 return ShowGiveawayStatus(lang);
@@ -3358,15 +3359,23 @@ public class CPHInline
 
     private string GetArgString(string key)
     {
-        if (CPH.TryGetArg(key, out string strVal) && !string.IsNullOrEmpty(strVal))
-            return strVal.Trim();
-        if (CPH.TryGetArg(key, out object objVal) && objVal != null)
-            return objVal.ToString().Trim();
-        return "";
+        return GetArgStringRaw(key).Trim();
     }
 
     private string GetArgStringRaw(string key)
     {
+        if (args != null)
+        {
+            if (args.TryGetValue(key, out object directObj) && directObj != null)
+                return directObj.ToString();
+
+            foreach (KeyValuePair<string, object> kvp in args)
+            {
+                if (string.Equals(kvp.Key, key, StringComparison.OrdinalIgnoreCase) && kvp.Value != null)
+                    return kvp.Value.ToString();
+            }
+        }
+
         if (CPH.TryGetArg(key, out string strVal) && !string.IsNullOrEmpty(strVal))
             return strVal;
         if (CPH.TryGetArg(key, out object objVal) && objVal != null)

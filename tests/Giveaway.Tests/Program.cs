@@ -151,6 +151,7 @@ public class MockCph
 public class CPHInlineBase
 {
     public MockCph CPH = new MockCph();
+    public Dictionary<string, object> args { get { return CPH.Args; } }
 }
 
 public class TestableCPHInline : CPHInline

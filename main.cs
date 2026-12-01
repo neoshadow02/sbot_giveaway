@@ -16,7 +16,7 @@ public class CPHInline
     // =========================================================================
     // PROJECT & UPDATE CONSTANTS
     // =========================================================================
-    private const string ScriptVersion = "1.1.0";
+    private const string ScriptVersion = "1.2.0";
     private const string GitHubRepoOwner = "neoshadow02";
     private const string GitHubRepoName = "sbot_giveaway";
     private const string GitHubRepoUrl = "https://github.com/" + GitHubRepoOwner + "/" + GitHubRepoName;
@@ -350,8 +350,6 @@ public class CPHInline
                 case "info":
                     return ShowGiveawayStatus(lang);
 
-                case "open":
-                case "start":
                 case "create":
                     return OpenGiveawayInternal(lang, rest);
 
@@ -437,6 +435,55 @@ public class CPHInline
         }
     }
 
+    private struct CreateArgToken
+    {
+        public string Value;
+        public bool IsQuoted;
+    }
+
+    private List<CreateArgToken> TokenizeCreateArgs(string input)
+    {
+        var result = new List<CreateArgToken>();
+        if (string.IsNullOrWhiteSpace(input)) return result;
+
+        int i = 0;
+        int len = input.Length;
+        while (i < len)
+        {
+            while (i < len && char.IsWhiteSpace(input[i])) i++;
+            if (i >= len) break;
+
+            char c = input[i];
+            if (c == '"' || c == '\'' || c == '\u201E' || c == '\u201C')
+            {
+                char closeChar = c == '\u201E' ? '\u201C' : (c == '\u201C' ? '\u201D' : c);
+                int closeIdx = input.IndexOf(closeChar, i + 1);
+                if (closeIdx > i)
+                {
+                    string val = input.Substring(i + 1, closeIdx - i - 1).Trim();
+                    result.Add(new CreateArgToken { Value = val, IsQuoted = true });
+                    i = closeIdx + 1;
+                    continue;
+                }
+                else
+                {
+                    string val = StripSurroundingQuotes(input.Substring(i).Trim());
+                    if (!string.IsNullOrEmpty(val))
+                        result.Add(new CreateArgToken { Value = val, IsQuoted = true });
+                    break;
+                }
+            }
+
+            int start = i;
+            while (i < len && !char.IsWhiteSpace(input[i])) i++;
+            string tok = input.Substring(start, i - start).Trim();
+            if (!string.IsNullOrEmpty(tok))
+                result.Add(new CreateArgToken { Value = tok, IsQuoted = false });
+        }
+
+        return result;
+    }
+
     private bool OpenGiveawayInternal(string lang, string inputArgs)
     {
         if (!HasAdminPermission(out string callerName))
@@ -449,62 +496,81 @@ public class CPHInline
 
         int durationMin = GetConfigInt("giveawayDefaultDurationMin", VarDefaultDurationMin, 5, 0, 1440);
         string prize = GetConfigString("giveawayDefaultPrize", VarDefaultPrize, "Mystery Prize");
+        string currencySystem = NormalizeCurrencySystem(GetConfigString("giveawayCurrencySystem", VarCurrencySystem, "uservar"));
+        int ticketCost = GetConfigInt("giveawayTicketCost", VarTicketCost, 100, 0, 10000000);
+        if (currencySystem == "none") ticketCost = 0;
 
-        // Optional inline syntax:
-        //   !giveaway create "Titel vom Giveaway"
-        //   !giveaway create "Titel vom Giveaway" 10
-        //   !giveaway open 10 "Titel vom Giveaway"
-        //   !giveaway open 10 Titel vom Giveaway
-        if (!string.IsNullOrWhiteSpace(inputArgs))
+        // Global by default; rank gating is enabled only when ranksystem + rank are passed to !giveaway create
+        string rankSystemName = "";
+        string requiredRank = "";
+
+        // Unified syntax:
+        //   !giveaway create
+        //   !giveaway create <dauer> [kosten] [ranksystem] [rank]
+        //   !giveaway create "Titel" [dauer] [kosten] [ranksystem] [rank]
+        List<CreateArgToken> argTokens = TokenizeCreateArgs(inputArgs);
+        if (argTokens.Count > 0)
         {
-            string trimmed = inputArgs.Trim();
-            char firstChar = trimmed[0];
-            if (firstChar == '"' || firstChar == '\'' || firstChar == '\u201E' || firstChar == '\u201C')
+            int idx = 0;
+            bool firstIsDuration = !argTokens[0].IsQuoted &&
+                int.TryParse(argTokens[0].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int directDur) &&
+                directDur >= 0 && directDur <= 1440;
+
+            if (!firstIsDuration)
             {
-                char closeChar = firstChar == '\u201E' ? '\u201C' : (firstChar == '\u201C' ? '\u201D' : firstChar);
-                int closeIdx = trimmed.IndexOf(closeChar, 1);
-                if (closeIdx > 1)
+                if (!string.IsNullOrWhiteSpace(argTokens[0].Value))
+                    prize = argTokens[0].Value;
+                idx = 1;
+            }
+
+            if (idx < argTokens.Count &&
+                !argTokens[idx].IsQuoted &&
+                int.TryParse(argTokens[idx].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsedMin) &&
+                parsedMin >= 0 && parsedMin <= 1440)
+            {
+                durationMin = parsedMin;
+                idx++;
+            }
+
+            if (idx < argTokens.Count &&
+                !argTokens[idx].IsQuoted &&
+                int.TryParse(argTokens[idx].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsedCost) &&
+                parsedCost >= 0 && parsedCost <= 10000000)
+            {
+                ticketCost = currencySystem == "none" ? 0 : parsedCost;
+                idx++;
+            }
+
+            if (idx < argTokens.Count)
+            {
+                rankSystemName = (argTokens[idx].Value ?? "").Trim();
+                idx++;
+            }
+
+            if (idx < argTokens.Count)
+            {
+                if (idx == argTokens.Count - 1)
                 {
-                    prize = trimmed.Substring(1, closeIdx - 1).Trim();
-                    string trailing = trimmed.Substring(closeIdx + 1).Trim();
-                    if (!string.IsNullOrEmpty(trailing) &&
-                        int.TryParse(trailing.Split(' ')[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int trailingMin) &&
-                        trailingMin >= 0 && trailingMin <= 1440)
-                    {
-                        durationMin = trailingMin;
-                    }
+                    requiredRank = (argTokens[idx].Value ?? "").Trim();
                 }
                 else
                 {
-                    prize = StripSurroundingQuotes(trimmed);
+                    var sbRank = new StringBuilder();
+                    for (int r = idx; r < argTokens.Count; r++)
+                    {
+                        if (r > idx) sbRank.Append(' ');
+                        sbRank.Append(argTokens[r].Value);
+                    }
+                    requiredRank = sbRank.ToString().Trim();
                 }
             }
-            else
+            else if (!string.IsNullOrEmpty(rankSystemName))
             {
-                int firstSpace = trimmed.IndexOf(' ');
-                string firstToken = firstSpace > 0 ? trimmed.Substring(0, firstSpace) : trimmed;
-                if (int.TryParse(firstToken, NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsedMin) && parsedMin >= 0 && parsedMin <= 1440)
-                {
-                    durationMin = parsedMin;
-                    if (firstSpace > 0)
-                    {
-                        string remainder = StripSurroundingQuotes(trimmed.Substring(firstSpace + 1).Trim());
-                        if (!string.IsNullOrEmpty(remainder))
-                            prize = remainder;
-                    }
-                }
-                else
-                {
-                    prize = StripSurroundingQuotes(trimmed);
-                }
+                requiredRank = (GetConfigString("giveawayRequiredRank", VarRequiredRank, "") ?? "").Trim();
             }
         }
 
         prize = SanitizePrize(prize);
-
-        string currencySystem = NormalizeCurrencySystem(GetConfigString("giveawayCurrencySystem", VarCurrencySystem, "uservar"));
-        int ticketCost = GetConfigInt("giveawayTicketCost", VarTicketCost, 100, 0, 10000000);
-        if (currencySystem == "none") ticketCost = 0;
 
         int minTickets = GetConfigInt("giveawayMinTicketsPerUser", VarMinTicketsPerUser, 1, 1, 1000);
         int maxTickets = GetConfigInt("giveawayMaxTicketsPerUser", VarMaxTicketsPerUser, 10, minTickets, 10000);
@@ -523,8 +589,6 @@ public class CPHInline
 
         bool reqSub = IsConfigBoolTrue("giveawayRequireSubscriber", VarRequireSubscriber, false);
         bool reqVip = IsConfigBoolTrue("giveawayRequireVip", VarRequireVip, false);
-        string rankSystemName = (GetConfigString("giveawayRankSystemName", VarRankSystemName, "") ?? "").Trim();
-        string requiredRank = (GetConfigString("giveawayRequiredRank", VarRequiredRank, "") ?? "").Trim();
 
         bool reqClaim = IsConfigBoolTrue("giveawayRequireClaim", VarRequireClaim, true);
         string claimCmd = NormalizeCommandToken(GetConfigString("giveawayClaimCommand", VarClaimCommand, "!claim"), "!claim");

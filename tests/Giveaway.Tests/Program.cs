@@ -311,7 +311,7 @@ public class Program
                 sut.CPH.Args["userId"] = "999000";
                 sut.CPH.Args["broadcastUserId"] = "999000";
                 sut.CPH.Args["user"] = "NEoShadow02";
-                sut.CPH.Args["rawInput"] = "open 3 Stamella Shroom";
+                sut.CPH.Args["rawInput"] = "create \"Stamella Shroom\" 3";
                 sut.HandleGiveawayCommand();
                 AssertTrue(sut.CPH.SentMessages[0].Contains("Stamella Shroom"), "Open announcement missing prize");
                 AssertTrue(sut.CPH.TimerStates["d7a807d4-37f7-5b15-9942-34a1c3f90b10"], "Tick timer should be enabled");
@@ -376,7 +376,7 @@ public class Program
                 sut.CPH.Globals["GIVEAWAY_giveawayExcludeBroadcaster"] = "true";
                 sut.CPH.AddMockUserToGroup("Bots", Platform.Twitch, "nightbot", "777");
 
-                sut.CPH.Args["rawInput"] = "open 5 Triforce";
+                sut.CPH.Args["rawInput"] = "create \"Triforce\" 5";
                 sut.HandleGiveawayCommand(); // Editor test = allowed
 
                 // Bot in Streamer.bot group "Bots"
@@ -427,7 +427,7 @@ public class Program
                 sut.CPH.Globals["GIVEAWAY_giveawayRequireSubscriber"] = "true";
                 sut.CPH.Globals["GIVEAWAY_giveawayRequireVip"] = "true";
 
-                sut.CPH.Args["rawInput"] = "open 5 Master Sword";
+                sut.CPH.Args["rawInput"] = "create \"Master Sword\" 5";
                 sut.HandleGiveawayCommand();
 
                 // Missing %isFollowing% -> fail-closed
@@ -507,7 +507,7 @@ public class Program
                     return Tuple.Create(500, "");
                 };
 
-                sut.CPH.Args["rawInput"] = "open 5 Zora Armor";
+                sut.CPH.Args["rawInput"] = "create \"Zora Armor\" 5";
                 sut.HandleGiveawayCommand();
 
                 // Newbie gets 404 -> treated as 0 balance -> insufficient
@@ -545,7 +545,7 @@ public class Program
                 sut.CPH.Globals["GIVEAWAY_giveawayClaimTimeoutSec"] = "30";
                 sut.CPH.Globals["GIVEAWAY_giveawayAutoRerollOnClaimTimeout"] = "true";
 
-                sut.CPH.Args["rawInput"] = "open 2 Hylian Shield";
+                sut.CPH.Args["rawInput"] = "create \"Hylian Shield\" 2";
                 sut.HandleGiveawayCommand();
 
                 SetUserArgs(sut.CPH, "401", "mipha", "Mipha", "1");
@@ -586,7 +586,7 @@ public class Program
                 sut.CPH.Globals["GIVEAWAY_giveawayVipMultiplier"] = "1.5";
                 sut.CPH.Globals["GIVEAWAY_giveawayMultiplierMode"] = "stack";
 
-                sut.CPH.Args["rawInput"] = "open 5 Bow";
+                sut.CPH.Args["rawInput"] = "create \"Bow\" 5";
                 sut.HandleGiveawayCommand();
 
                 SetUserArgs(sut.CPH, "501", "revali", "Revali", "2", isSub: true, isVip: true);
@@ -622,8 +622,8 @@ public class Program
             RunTest("Updater_BroadcasterOnly_UpdateSbDefault_Fallback_Full_And_Security", () =>
             {
                 var sut = CreateSut(tempDir, "de");
-                string validPayload = BuildValidSbaePayload("1.2.0");
-                sut.MockFetchReleaseJson = (url, t) => "{\"tag_name\":\"v1.2.0\",\"html_url\":\"https://github.com/neoshadow02/sbot_giveaway/releases/tag/v1.2.0\"}";
+                string validPayload = BuildValidSbaePayload("9.9.0");
+                sut.MockFetchReleaseJson = (url, t) => "{\"tag_name\":\"v9.9.0\",\"html_url\":\"https://github.com/neoshadow02/sbot_giveaway/releases/tag/v9.9.0\"}";
                 sut.MockDownloadImport = (url, t) => url.EndsWith("/update.sb") ? validPayload : validPayload;
 
                 // Viewer denied
@@ -651,18 +651,18 @@ public class Program
                 sut.CPH.Args["broadcastUserId"] = "999000";
                 sut.CPH.Args["user"] = "NEoShadow02";
                 sut.CheckUpdateManual();
-                AssertTrue(sut.CPH.SentMessages[0].Contains("v1.2.0"), "Twitch broadcaster via broadcastUserId must succeed");
+                AssertTrue(sut.CPH.SentMessages[0].Contains("v9.9.0"), "Twitch broadcaster via broadcastUserId must succeed");
 
-                // Download default -> plugins\sbot_giveaway\updates\version\1.2.0\update.sb, chat path MUST NOT leak absolute C:\ or /tmp path!
+                // Download default -> plugins\sbot_giveaway\updates\version\9.9.0\update.sb, chat path MUST NOT leak absolute C:\ or /tmp path!
                 sut.CPH.SentMessages.Clear();
                 sut.CPH.Args.Clear();
                 sut.CPH.Args["userId"] = "999000";
                 sut.CPH.Args["userName"] = "neoshadow02";
                 sut.CPH.Args["commandSource"] = "twitch"; // triggers TwitchGetBroadcaster() fallback!
                 sut.DownloadUpdate();
-                AssertTrue(sut.RequestedDownloadUrls[0].EndsWith("/v1.2.0/update.sb"), "Default download must fetch update.sb");
-                string expectedUpdateFile = Path.Combine(sut.TestGetUpdateVersionDirectory("1.2.0"), "update.sb");
-                AssertTrue(File.Exists(expectedUpdateFile), "update.sb must be saved to plugins/sbot_giveaway/updates/version/1.2.0/update.sb");
+                AssertTrue(sut.RequestedDownloadUrls[0].EndsWith("/v9.9.0/update.sb"), "Default download must fetch update.sb");
+                string expectedUpdateFile = Path.Combine(sut.TestGetUpdateVersionDirectory("9.9.0"), "update.sb");
+                AssertTrue(File.Exists(expectedUpdateFile), "update.sb must be saved to plugins/sbot_giveaway/updates/version/9.9.0/update.sb");
                 AssertTrue(sut.CPH.SentMessages[0].Contains("update.sb"), "Success message expected");
                 AssertTrue(!sut.CPH.SentMessages[0].Contains(tempDir), "Chat message must NOT expose full local filesystem path!");
 
@@ -671,16 +671,16 @@ public class Program
                 sut.MockDownloadImport = (url, t) => url.EndsWith("/update.sb") ? null : validPayload;
                 sut.DownloadUpdate();
                 AssertEqual(2, sut.RequestedDownloadUrls.Count, "Should fall back to import.sb");
-                AssertTrue(sut.RequestedDownloadUrls[1].EndsWith("/v1.2.0/import.sb"), "Fallback URL must be import.sb");
-                string expectedImportFile = Path.Combine(sut.TestGetUpdateVersionDirectory("1.2.0"), "import.sb");
-                AssertTrue(File.Exists(expectedImportFile), "Fallback import.sb must be saved to plugins/sbot_giveaway/updates/version/1.2.0/import.sb");
+                AssertTrue(sut.RequestedDownloadUrls[1].EndsWith("/v9.9.0/import.sb"), "Fallback URL must be import.sb");
+                string expectedImportFile = Path.Combine(sut.TestGetUpdateVersionDirectory("9.9.0"), "import.sb");
+                AssertTrue(File.Exists(expectedImportFile), "Fallback import.sb must be saved to plugins/sbot_giveaway/updates/version/9.9.0/import.sb");
 
                 // Explicit 'full' flag downloads import.sb directly
                 sut.RequestedDownloadUrls.Clear();
                 sut.CPH.Args["rawInput"] = "full";
                 sut.DownloadUpdate();
                 AssertEqual(1, sut.RequestedDownloadUrls.Count, "Full flag should request import.sb directly");
-                AssertTrue(sut.RequestedDownloadUrls[0].EndsWith("/v1.2.0/import.sb"), "Full flag URL must be import.sb");
+                AssertTrue(sut.RequestedDownloadUrls[0].EndsWith("/v9.9.0/import.sb"), "Full flag URL must be import.sb");
             });
 
             // 8b. Unified Plugin Structure: readme.lnk / readme.url fallback & data\* token files
@@ -725,7 +725,7 @@ public class Program
             RunTest("Security_ChatInjection_And_PhishingUrlFallback", () =>
             {
                 var sut = CreateSut(tempDir, "en");
-                sut.CPH.Args["rawInput"] = "open 5 /ban someone\r\n.timeout all";
+                sut.CPH.Args["rawInput"] = "create \"/ban someone\r\n.timeout all\" 5";
                 sut.HandleGiveawayCommand();
                 string msg = sut.CPH.SentMessages[0];
                 AssertTrue(!msg.Contains("\r") && !msg.Contains("\n"), "Control chars must be stripped");
@@ -794,7 +794,7 @@ public class Program
                 sut.CPH.Globals["GIVEAWAY_giveawayOverlayAutoHideSec"] = "30";
 
                 // Open & close without auto-draw -> schedules 30s auto-hide
-                sut.CPH.Args["rawInput"] = "open 5 Rupee Bag";
+                sut.CPH.Args["rawInput"] = "create \"Rupee Bag\" 5";
                 sut.HandleGiveawayCommand();
                 AssertEqual(true, sut.CPH.GetGlobalVar<bool>("GIVEAWAY_overlay_visible", true));
 
@@ -820,7 +820,7 @@ public class Program
                 sut.CPH.Globals["GIVEAWAY_giveawayRequireClaim"] = "false";
                 sut.CPH.Args["rawInput"] = "reset";
                 sut.HandleGiveawayCommand();
-                sut.CPH.Args["rawInput"] = "open 5 Boomerang";
+                sut.CPH.Args["rawInput"] = "create \"Boomerang\" 5";
                 sut.HandleGiveawayCommand();
                 SetUserArgs(sut.CPH, "801", "saria", "Saria", "1");
                 sut.JoinGiveaway();
@@ -980,7 +980,7 @@ public class Program
                 // Open giveaway
                 sut.CPH.SentMessages.Clear();
                 sut.CPH.Args.Clear();
-                sut.CPH.Args["rawInput"] = "open 5 Master Sword";
+                sut.CPH.Args["rawInput"] = "create \"Master Sword\" 5 100 Giveaway berechtigt";
                 sut.HandleGiveawayCommand();
 
                 // Link tries to join -> blocked by rank, 0 Rubine deducted!
@@ -1008,6 +1008,66 @@ public class Program
                 AssertEqual(1, ((JArray)stateObj["Participants"]).Count, "Only Zelda should be in participants");
                 AssertEqual("Giveaway", stateObj["RankSystemName"].ToString());
                 AssertEqual("berechtigt", stateObj["RequiredRank"].ToString());
+            });
+
+            // 15. Unified !giveaway create ["Titel"] [dauer] [kosten] [ranksystem] [rank] + open removed
+            RunTest("CreateSyntax_NoTitleDurationCost_GlobalVsRankSpecific_And_OpenRemoved", () =>
+            {
+                var sut = CreateSut(tempDir, "de");
+                sut.CPH.Globals["GIVEAWAY_giveawayDefaultPrize"] = "Hyrule Schatz";
+                sut.CPH.Globals["GIVEAWAY_giveawayDefaultDurationMin"] = "5";
+                sut.CPH.Globals["GIVEAWAY_giveawayTicketCost"] = "100";
+                sut.CPH.Globals["GIVEAWAY_giveawayCurrencySystem"] = "uservar";
+                sut.CPH.Globals["GIVEAWAY_giveawayCurrencyVarName"] = "points";
+                sut.CPH.Globals["GIVEAWAY_giveawayRankSystemName"] = "Giveaway";
+                sut.CPH.Globals["GIVEAWAY_giveawayRequiredRank"] = "berechtigt";
+
+                // 1) 'open' is removed -> must NOT open a giveaway
+                sut.CPH.Args["rawInput"] = "open 1 1000";
+                sut.HandleGiveawayCommand();
+                string rawStateAfterOpen = sut.CPH.GetGlobalVar<string>("GIVEAWAY_state_json", true);
+                AssertTrue(string.IsNullOrEmpty(rawStateAfterOpen) || JObject.Parse(rawStateAfterOpen)["Status"].ToString() == "IDLE",
+                    "!giveaway open must no longer start a giveaway");
+
+                // 2) '!giveaway create 1 1000' -> Config default title, 1m duration, 1000 cost, GLOBAL (no rank gate!)
+                sut.CPH.SentMessages.Clear();
+                sut.CPH.Args.Clear();
+                sut.CPH.Args["rawInput"] = "create 1 1000";
+                sut.HandleGiveawayCommand();
+                JObject s1 = JObject.Parse(sut.CPH.GetGlobalVar<string>("GIVEAWAY_state_json", true));
+                AssertEqual("OPEN", s1["Status"].ToString());
+                AssertEqual("Hyrule Schatz", s1["Prize"].ToString(), "No-title create must use config default prize");
+                AssertEqual(1000, s1["TicketCost"].Value<int>(), "Second number must be ticket cost 1000");
+                AssertEqual("", s1["RankSystemName"].ToString(), "Without rank args, giveaway must be global");
+                AssertEqual("", s1["RequiredRank"].ToString(), "Without rank args, required rank must be empty");
+
+                // Reset and test 3) '!giveaway create "Sonderpreis" 5 1000 Giveaway berechtigt'
+                sut.CPH.Args.Clear();
+                sut.CPH.Args["rawInput"] = "reset";
+                sut.HandleGiveawayCommand();
+
+                sut.CPH.Args.Clear();
+                sut.CPH.Args["rawInput"] = "create \"Sonderpreis\" 5 1000 Giveaway berechtigt";
+                sut.HandleGiveawayCommand();
+                JObject s2 = JObject.Parse(sut.CPH.GetGlobalVar<string>("GIVEAWAY_state_json", true));
+                AssertEqual("Sonderpreis", s2["Prize"].ToString());
+                AssertEqual(1000, s2["TicketCost"].Value<int>());
+                AssertEqual("Giveaway", s2["RankSystemName"].ToString());
+                AssertEqual("berechtigt", s2["RequiredRank"].ToString());
+
+                // Reset and test 4) '!giveaway create 2 500 Zelda "Held der Zeit"'
+                sut.CPH.Args.Clear();
+                sut.CPH.Args["rawInput"] = "reset";
+                sut.HandleGiveawayCommand();
+
+                sut.CPH.Args.Clear();
+                sut.CPH.Args["rawInput"] = "create 2 500 Zelda \"Held der Zeit\"";
+                sut.HandleGiveawayCommand();
+                JObject s3 = JObject.Parse(sut.CPH.GetGlobalVar<string>("GIVEAWAY_state_json", true));
+                AssertEqual("Hyrule Schatz", s3["Prize"].ToString());
+                AssertEqual(500, s3["TicketCost"].Value<int>());
+                AssertEqual("Zelda", s3["RankSystemName"].ToString());
+                AssertEqual("Held der Zeit", s3["RequiredRank"].ToString());
             });
         }
         finally

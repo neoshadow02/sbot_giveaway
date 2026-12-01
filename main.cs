@@ -16,7 +16,7 @@ public class CPHInline
     // =========================================================================
     // PROJECT & UPDATE CONSTANTS
     // =========================================================================
-    private const string ScriptVersion = "1.0.4";
+    private const string ScriptVersion = "1.0.5";
     private const string GitHubRepoOwner = "neoshadow02";
     private const string GitHubRepoName = "sbot_giveaway";
     private const string GitHubLatestReleaseUrl = "https://api.github.com/repos/" + GitHubRepoOwner + "/" + GitHubRepoName + "/releases/latest";
@@ -1714,7 +1714,14 @@ public class CPHInline
         try
         {
             JObject obj = JObject.Parse(getBody);
-            currentBalance = obj["points"] != null ? obj["points"].Value<int>() : 0;
+            string pointsRaw = obj["points"] != null ? obj["points"].ToString().Trim() : "";
+            if (!int.TryParse(pointsRaw, NumberStyles.Integer, CultureInfo.InvariantCulture, out currentBalance))
+            {
+                if (double.TryParse(pointsRaw, NumberStyles.Float, CultureInfo.InvariantCulture, out double dPoints))
+                    currentBalance = (int)Math.Floor(dPoints);
+                else
+                    currentBalance = 0;
+            }
         }
         catch (Exception ex)
         {
@@ -1760,7 +1767,12 @@ public class CPHInline
             try
             {
                 JObject obj = JObject.Parse(putBody);
-                if (obj["newAmount"] != null) newAmount = obj["newAmount"].Value<int>();
+                string newAmtRaw = obj["newAmount"] != null ? obj["newAmount"].ToString().Trim() : "";
+                if (!int.TryParse(newAmtRaw, NumberStyles.Integer, CultureInfo.InvariantCulture, out newAmount) &&
+                    double.TryParse(newAmtRaw, NumberStyles.Float, CultureInfo.InvariantCulture, out double dNewAmt))
+                {
+                    newAmount = (int)Math.Floor(dNewAmt);
+                }
             }
             catch { }
         }

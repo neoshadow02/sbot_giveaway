@@ -16,7 +16,7 @@ public class CPHInline
     // =========================================================================
     // PROJECT & UPDATE CONSTANTS
     // =========================================================================
-    private const string ScriptVersion = "1.0.7";
+    private const string ScriptVersion = "1.1.0";
     private const string GitHubRepoOwner = "neoshadow02";
     private const string GitHubRepoName = "sbot_giveaway";
     private const string GitHubRepoUrl = "https://github.com/" + GitHubRepoOwner + "/" + GitHubRepoName;
@@ -96,6 +96,8 @@ public class CPHInline
     private const string VarMinFollowMinutes = GlobalPrefix + "giveawayMinFollowMinutes";
     private const string VarRequireSubscriber = GlobalPrefix + "giveawayRequireSubscriber";
     private const string VarRequireVip = GlobalPrefix + "giveawayRequireVip";
+    private const string VarRankSystemName = GlobalPrefix + "giveawayRankSystemName";
+    private const string VarRequiredRank = GlobalPrefix + "giveawayRequiredRank";
 
     private const string VarRequireClaim = GlobalPrefix + "giveawayRequireClaim";
     private const string VarClaimCommand = GlobalPrefix + "giveawayClaimCommand";
@@ -180,6 +182,11 @@ public class CPHInline
         "langMsgFollowInfoMissing",
         "langMsgRequireSub",
         "langMsgRequireVip",
+        "langMsgRequireRank",
+        "langMsgRankCheckEligible",
+        "langMsgRankCheckNotEligible",
+        "langMsgRankCheckDisabled",
+        "langMsgRankSystemNotFound",
         "langMsgNoParticipants",
         "langMsgNoEligibleReroll",
         "langMsgDrawing",
@@ -202,6 +209,12 @@ public class CPHInline
     // =========================================================================
     // STATE DATA MODELS (SERIALIZED TO GIVEAWAY_state_json)
     // =========================================================================
+    private class MultirankEntry
+    {
+        public string Rank { get; set; }
+        public int Points { get; set; }
+    }
+
     private class GiveawayParticipant
     {
         public string UserKey { get; set; }
@@ -258,6 +271,8 @@ public class CPHInline
         public int MinFollowMinutes { get; set; }
         public bool RequireSubscriber { get; set; }
         public bool RequireVip { get; set; }
+        public string RankSystemName { get; set; }
+        public string RequiredRank { get; set; }
         public string StartedUtc { get; set; }
         public string EndUtc { get; set; }
         public string ClaimDeadlineUtc { get; set; }
@@ -508,6 +523,8 @@ public class CPHInline
 
         bool reqSub = IsConfigBoolTrue("giveawayRequireSubscriber", VarRequireSubscriber, false);
         bool reqVip = IsConfigBoolTrue("giveawayRequireVip", VarRequireVip, false);
+        string rankSystemName = (GetConfigString("giveawayRankSystemName", VarRankSystemName, "") ?? "").Trim();
+        string requiredRank = (GetConfigString("giveawayRequiredRank", VarRequiredRank, "") ?? "").Trim();
 
         bool reqClaim = IsConfigBoolTrue("giveawayRequireClaim", VarRequireClaim, true);
         string claimCmd = NormalizeCommandToken(GetConfigString("giveawayClaimCommand", VarClaimCommand, "!claim"), "!claim");
@@ -549,6 +566,8 @@ public class CPHInline
                 MinFollowMinutes = totalMinFollowMinutes,
                 RequireSubscriber = reqSub,
                 RequireVip = reqVip,
+                RankSystemName = rankSystemName,
+                RequiredRank = requiredRank,
                 StartedUtc = nowUtc.ToString("o", CultureInfo.InvariantCulture),
                 EndUtc = durationMin > 0 ? nowUtc.AddMinutes(durationMin).ToString("o", CultureInfo.InvariantCulture) : "",
                 ClaimDeadlineUtc = ""
@@ -720,6 +739,41 @@ public class CPHInline
             {
                 SafeSendMessage(Msg("langMsgRequireVip", lang).Replace("%user%", safeDisplay));
                 return true;
+            }
+
+            if (!string.IsNullOrEmpty(snapshot.RankSystemName) && !string.IsNullOrEmpty(snapshot.RequiredRank))
+            {
+                bool rankEligible = EvaluateMultirankEligibility(
+                    snapshot.RankSystemName,
+                    snapshot.RequiredRank,
+                    userLogin,
+                    out string currentRank,
+                    out int currentPoints,
+                    out int requiredPoints,
+                    out int pointsNeeded,
+                    out bool systemFound);
+
+                if (!systemFound)
+                {
+                    CPH.LogWarn($"{LogTag} Multirank system '{SanitizeLogText(snapshot.RankSystemName)}' is not initialized (GlobalVar missing or empty).");
+                    SafeSendMessage(Msg("langMsgRankSystemNotFound", lang)
+                        .Replace("%user%", safeDisplay)
+                        .Replace("%system%", SanitizeUserName(snapshot.RankSystemName)));
+                    return true;
+                }
+
+                if (!rankEligible)
+                {
+                    SafeSendMessage(Msg("langMsgRequireRank", lang)
+                        .Replace("%user%", safeDisplay)
+                        .Replace("%system%", SanitizeUserName(snapshot.RankSystemName))
+                        .Replace("%rank%", SanitizeUserName(currentRank))
+                        .Replace("%required%", SanitizeUserName(snapshot.RequiredRank))
+                        .Replace("%points%", currentPoints.ToString(CultureInfo.InvariantCulture))
+                        .Replace("%requiredPoints%", requiredPoints.ToString(CultureInfo.InvariantCulture))
+                        .Replace("%needed%", pointsNeeded.ToString(CultureInfo.InvariantCulture)));
+                    return true;
+                }
             }
 
             // 5. Acquire per-user in-flight guard (prevents concurrent double-spend across HTTP calls)
@@ -933,6 +987,190 @@ public class CPHInline
             if (ownedScope) EndArgsScope(prevArgs);
         }
         return true;
+    }
+
+    public bool CheckGiveawayRank()
+    {
+        bool ownedScope = BeginArgsScope(out Dictionary<string, object> prevArgs);
+        try
+        {
+            string lang = GetStoredLanguageFast();
+            if (IsArgTrue("isFromSharedChatGuest")) return true;
+
+            string targetArg = GetArgString("input0").Trim().TrimStart('@');
+            string userLogin = GetArgString("userName");
+            string displayName = GetArgString("user");
+            if (string.IsNullOrEmpty(displayName)) displayName = !string.IsNullOrEmpty(userLogin) ? userLogin : "Viewer";
+            if (string.IsNullOrEmpty(userLogin)) userLogin = displayName.ToLowerInvariant();
+
+            string targetLogin = !string.IsNullOrEmpty(targetArg) ? targetArg.ToLowerInvariant() : userLogin;
+            string targetDisplay = !string.IsNullOrEmpty(targetArg) ? targetArg : displayName;
+            string safeTarget = SanitizeUserName(targetDisplay);
+
+            string rankSystemName = "";
+            string requiredRank = "";
+            lock (StateLock)
+            {
+                GiveawayState state = LoadStateUnsafe();
+                if (state != null && state.Status != "IDLE" && !string.IsNullOrEmpty(state.RankSystemName))
+                {
+                    rankSystemName = state.RankSystemName;
+                    requiredRank = state.RequiredRank ?? "";
+                }
+            }
+
+            if (string.IsNullOrEmpty(rankSystemName))
+            {
+                rankSystemName = (GetConfigString("giveawayRankSystemName", VarRankSystemName, "") ?? "").Trim();
+                requiredRank = (GetConfigString("giveawayRequiredRank", VarRequiredRank, "") ?? "").Trim();
+            }
+
+            if (string.IsNullOrEmpty(rankSystemName))
+            {
+                SafeSendMessage(Msg("langMsgRankCheckDisabled", lang).Replace("%user%", safeTarget));
+                return true;
+            }
+
+            bool eligible = EvaluateMultirankEligibility(
+                rankSystemName,
+                requiredRank,
+                targetLogin,
+                out string currentRank,
+                out int currentPoints,
+                out int requiredPoints,
+                out int pointsNeeded,
+                out bool systemFound);
+
+            if (!systemFound)
+            {
+                SafeSendMessage(Msg("langMsgRankSystemNotFound", lang)
+                    .Replace("%user%", safeTarget)
+                    .Replace("%system%", SanitizeUserName(rankSystemName)));
+                return true;
+            }
+
+            string templateKey = eligible ? "langMsgRankCheckEligible" : "langMsgRankCheckNotEligible";
+            SafeSendMessage(Msg(templateKey, lang)
+                .Replace("%user%", safeTarget)
+                .Replace("%system%", SanitizeUserName(rankSystemName))
+                .Replace("%rank%", SanitizeUserName(currentRank))
+                .Replace("%required%", SanitizeUserName(requiredRank))
+                .Replace("%points%", currentPoints.ToString(CultureInfo.InvariantCulture))
+                .Replace("%requiredPoints%", requiredPoints.ToString(CultureInfo.InvariantCulture))
+                .Replace("%needed%", pointsNeeded.ToString(CultureInfo.InvariantCulture)));
+        }
+        catch (Exception ex)
+        {
+            CPH.LogError($"{LogTag} Error in CheckGiveawayRank: {SanitizeLogText(ex.Message)}");
+        }
+        finally
+        {
+            if (ownedScope) EndArgsScope(prevArgs);
+        }
+        return true;
+    }
+
+    private bool EvaluateMultirankEligibility(
+        string rankSystemName,
+        string requiredRank,
+        string userLogin,
+        out string currentRank,
+        out int currentPoints,
+        out int requiredPoints,
+        out int pointsNeeded,
+        out bool systemFound)
+    {
+        currentRank = "-";
+        currentPoints = 0;
+        requiredPoints = 0;
+        pointsNeeded = 0;
+        systemFound = false;
+
+        if (string.IsNullOrEmpty(rankSystemName))
+            return true;
+
+        string json = "";
+        try
+        {
+            json = CPH.GetGlobalVar<string>(rankSystemName, true) ?? "";
+        }
+        catch
+        {
+            json = "";
+        }
+
+        if (string.IsNullOrWhiteSpace(json))
+            return false;
+
+        List<MultirankEntry> ranks = null;
+        try
+        {
+            ranks = JsonConvert.DeserializeObject<List<MultirankEntry>>(json);
+        }
+        catch (Exception ex)
+        {
+            CPH.LogError($"{LogTag} Failed to parse Multirank system '{SanitizeLogText(rankSystemName)}': {SanitizeLogText(ex.Message)}");
+            return false;
+        }
+
+        if (ranks == null || ranks.Count == 0)
+            return false;
+
+        systemFound = true;
+        ranks.Sort((a, b) =>
+        {
+            if (a == null && b == null) return 0;
+            if (a == null) return 1;
+            if (b == null) return -1;
+            return b.Points.CompareTo(a.Points);
+        });
+
+        string pointsVarName = "watchtimePoints_" + rankSystemName;
+        try
+        {
+            currentPoints = CPH.GetTwitchUserVar<int>(userLogin, pointsVarName, true);
+        }
+        catch
+        {
+            currentPoints = 0;
+        }
+
+        currentRank = ranks[ranks.Count - 1] != null && !string.IsNullOrEmpty(ranks[ranks.Count - 1].Rank)
+            ? ranks[ranks.Count - 1].Rank
+            : "-";
+        for (int i = 0; i < ranks.Count; i++)
+        {
+            if (ranks[i] != null && currentPoints >= ranks[i].Points)
+            {
+                currentRank = ranks[i].Rank ?? "-";
+                break;
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(requiredRank))
+            return true;
+
+        string trimmedRequired = requiredRank.Trim();
+        MultirankEntry reqEntry = null;
+        for (int i = 0; i < ranks.Count; i++)
+        {
+            if (ranks[i] != null && !string.IsNullOrEmpty(ranks[i].Rank) &&
+                string.Equals(ranks[i].Rank.Trim(), trimmedRequired, StringComparison.OrdinalIgnoreCase))
+            {
+                reqEntry = ranks[i];
+                break;
+            }
+        }
+
+        if (reqEntry != null)
+        {
+            requiredPoints = reqEntry.Points;
+            pointsNeeded = Math.Max(0, requiredPoints - currentPoints);
+            return currentPoints >= requiredPoints;
+        }
+
+        CPH.LogWarn($"{LogTag} Required rank '{SanitizeLogText(trimmedRequired)}' was not found in Multirank system '{SanitizeLogText(rankSystemName)}'. Falling back to exact rank name comparison.");
+        return string.Equals(currentRank.Trim(), trimmedRequired, StringComparison.OrdinalIgnoreCase);
     }
 
     public bool CloseGiveaway()
@@ -2252,6 +2490,8 @@ public class CPHInline
             minFollowMinutes = state.MinFollowMinutes,
             requireSubscriber = state.RequireSubscriber,
             requireVip = state.RequireVip,
+            rankSystemName = state.RankSystemName ?? "",
+            requiredRank = state.RequiredRank ?? "",
             startedUtc = state.StartedUtc ?? "",
             endUtc = state.EndUtc ?? "",
             claimDeadlineUtc = state.ClaimDeadlineUtc ?? "",
@@ -3965,6 +4205,8 @@ public class CPHInline
         SyncArgIfPresent("giveawayMinFollowMinutes", VarMinFollowMinutes);
         SyncArgIfPresent("giveawayRequireSubscriber", VarRequireSubscriber);
         SyncArgIfPresent("giveawayRequireVip", VarRequireVip);
+        SyncArgIfPresent("giveawayRankSystemName", VarRankSystemName);
+        SyncArgIfPresent("giveawayRequiredRank", VarRequiredRank);
 
         SyncArgIfPresent("giveawayRequireClaim", VarRequireClaim);
         SyncArgIfPresent("giveawayClaimCommand", VarClaimCommand);
@@ -4068,6 +4310,11 @@ public class CPHInline
             case "langMsgFollowInfoMissing": return "⚠️ %user%, Follow-Status konnte nicht geprüft werden (Streamer.bot-Setup prüfen).";
             case "langMsgRequireSub": return "❌ %user%, dieses Giveaway ist nur für Subscriber!";
             case "langMsgRequireVip": return "❌ %user%, dieses Giveaway ist nur für VIPs!";
+            case "langMsgRequireRank": return "❌ %user%, du benötigst mindestens den Rang \"%required%\" im System %system% (aktuell: %rank%, noch %needed% Punkte fehlen)!";
+            case "langMsgRankCheckEligible": return "✅ %user%, dein %system%-Rang ist \"%rank%\" (%points% Punkte) – du bist für das Giveaway berechtigt!";
+            case "langMsgRankCheckNotEligible": return "⏳ %user%, dein %system%-Rang ist \"%rank%\" (%points%/%requiredPoints% Punkte) – dir fehlen noch %needed% Punkte für \"%required%\"!";
+            case "langMsgRankCheckDisabled": return "ℹ️ %user%, aktuell ist kein Rang-System für das Giveaway erforderlich.";
+            case "langMsgRankSystemNotFound": return "⚠️ %user%, das Rang-System \"%system%\" wurde in Streamer.bot nicht gefunden.";
             case "langMsgNoParticipants": return "ℹ️ Keine Teilnehmer im Giveaway '%prize%' – Ziehung nicht möglich.";
             case "langMsgNoEligibleReroll": return "ℹ️ Keine weiteren Teilnehmer für einen Reroll in '%prize%' übrig.";
             case "langMsgDrawing": return "🎲 Ziehung für '%prize%' läuft... Viel Glück!";
@@ -4123,6 +4370,11 @@ public class CPHInline
             case "langMsgFollowInfoMissing": return "⚠️ %user%, follow status could not be verified (check Streamer.bot setup).";
             case "langMsgRequireSub": return "❌ %user%, this giveaway is for subscribers only!";
             case "langMsgRequireVip": return "❌ %user%, this giveaway is for VIPs only!";
+            case "langMsgRequireRank": return "❌ %user%, you need at least rank \"%required%\" in %system% (current: %rank%, %needed% points missing)!";
+            case "langMsgRankCheckEligible": return "✅ %user%, your %system% rank is \"%rank%\" (%points% points) — you are eligible for the giveaway!";
+            case "langMsgRankCheckNotEligible": return "⏳ %user%, your %system% rank is \"%rank%\" (%points%/%requiredPoints% points) — %needed% more points needed for \"%required%\"!";
+            case "langMsgRankCheckDisabled": return "ℹ️ %user%, no rank requirement is currently configured for the giveaway.";
+            case "langMsgRankSystemNotFound": return "⚠️ %user%, rank system \"%system%\" was not found in Streamer.bot.";
             case "langMsgNoParticipants": return "ℹ️ No participants in giveaway '%prize%' – cannot draw.";
             case "langMsgNoEligibleReroll": return "ℹ️ No remaining participants left to reroll for '%prize%'.";
             case "langMsgDrawing": return "🎲 Drawing winner for '%prize%'... Good luck!";
@@ -4178,6 +4430,11 @@ public class CPHInline
             case "langMsgFollowInfoMissing": return "⚠️ %user%, no se pudo comprobar el estado de seguidor (revisa la configuración).";
             case "langMsgRequireSub": return "❌ %user%, ¡este sorteo es solo para suscriptores!";
             case "langMsgRequireVip": return "❌ %user%, ¡este sorteo es solo para VIPs!";
+            case "langMsgRequireRank": return "❌ %user%, necesitas al menos el rango \"%required%\" en %system% (actual: %rank%, faltan %needed% puntos)!";
+            case "langMsgRankCheckEligible": return "✅ %user%, tu rango en %system% es \"%rank%\" (%points% puntos) — ¡eres elegible para el sorteo!";
+            case "langMsgRankCheckNotEligible": return "⏳ %user%, tu rango en %system% es \"%rank%\" (%points%/%requiredPoints% puntos) — te faltan %needed% puntos para \"%required%\"!";
+            case "langMsgRankCheckDisabled": return "ℹ️ %user%, actualmente no se requiere ningún rango para el sorteo.";
+            case "langMsgRankSystemNotFound": return "⚠️ %user%, no se encontró el sistema de rangos \"%system%\" en Streamer.bot.";
             case "langMsgNoParticipants": return "ℹ️ No hay participantes en '%prize%' – no se puede sortear.";
             case "langMsgNoEligibleReroll": return "ℹ️ No quedan más participantes para repetir el sorteo de '%prize%'.";
             case "langMsgDrawing": return "🎲 Sorteando ganador de '%prize%'... ¡Buena suerte!";
@@ -4233,6 +4490,11 @@ public class CPHInline
             case "langMsgFollowInfoMissing": return "⚠️ %user%, impossible de vérifier le statut de follower (vérifiez la config Streamer.bot).";
             case "langMsgRequireSub": return "❌ %user%, ce giveaway est réservé aux abonnés !";
             case "langMsgRequireVip": return "❌ %user%, ce giveaway est réservé aux VIP !";
+            case "langMsgRequireRank": return "❌ %user%, il vous faut au moins le rang \"%required%\" dans %system% (actuel : %rank%, %needed% points manquants) !";
+            case "langMsgRankCheckEligible": return "✅ %user%, votre rang %system% est \"%rank%\" (%points% points) — vous êtes éligible au giveaway !";
+            case "langMsgRankCheckNotEligible": return "⏳ %user%, votre rang %system% est \"%rank%\" (%points%/%requiredPoints% points) — il manque %needed% points pour \"%required%\" !";
+            case "langMsgRankCheckDisabled": return "ℹ️ %user%, aucun rang n'est actuellement requis pour le giveaway.";
+            case "langMsgRankSystemNotFound": return "⚠️ %user%, le système de rangs \"%system%\" est introuvable dans Streamer.bot.";
             case "langMsgNoParticipants": return "ℹ️ Aucun participant dans '%prize%' – tirage impossible.";
             case "langMsgNoEligibleReroll": return "ℹ️ Aucun autre participant disponible pour un nouveau tirage de '%prize%'.";
             case "langMsgDrawing": return "🎲 Tirage au sort pour '%prize%' en cours... Bonne chance !";
@@ -4288,6 +4550,11 @@ public class CPHInline
             case "langMsgFollowInfoMissing": return "⚠️ %user%, não foi possível verificar o status de seguidor (verifique o Streamer.bot).";
             case "langMsgRequireSub": return "❌ %user%, este sorteio é exclusivo para inscritos!";
             case "langMsgRequireVip": return "❌ %user%, este sorteio é exclusivo para VIPs!";
+            case "langMsgRequireRank": return "❌ %user%, você precisa de pelo menos o rank \"%required%\" em %system% (atual: %rank%, faltam %needed% pontos)!";
+            case "langMsgRankCheckEligible": return "✅ %user%, seu rank em %system% é \"%rank%\" (%points% pontos) — você está elegível para o sorteio!";
+            case "langMsgRankCheckNotEligible": return "⏳ %user%, seu rank em %system% é \"%rank%\" (%points%/%requiredPoints% pontos) — faltam %needed% pontos para \"%required%\"!";
+            case "langMsgRankCheckDisabled": return "ℹ️ %user%, nenhum rank é necessário para o sorteio no momento.";
+            case "langMsgRankSystemNotFound": return "⚠️ %user%, o sistema de ranks \"%system%\" não foi encontrado no Streamer.bot.";
             case "langMsgNoParticipants": return "ℹ️ Sem participantes em '%prize%' – não é possível sortear.";
             case "langMsgNoEligibleReroll": return "ℹ️ Não há mais participantes disponíveis para reroll em '%prize%'.";
             case "langMsgDrawing": return "🎲 Sorteando vencedor para '%prize%'... Boa sorte!";
@@ -4343,6 +4610,11 @@ public class CPHInline
             case "langMsgFollowInfoMissing": return "⚠️ %user%, takip durumu doğrulanamadı (Streamer.bot ayarını kontrol edin).";
             case "langMsgRequireSub": return "❌ %user%, bu çekiliş sadece aboneler içindir!";
             case "langMsgRequireVip": return "❌ %user%, bu çekiliş sadece VIP üyeler içindir!";
+            case "langMsgRequireRank": return "❌ %user%, %system% sisteminde en az \"%required%\" rütbesi gerekiyor (mevcut: %rank%, %needed% puan eksik)!";
+            case "langMsgRankCheckEligible": return "✅ %user%, %system% rütben \"%rank%\" (%points% puan) — çekilişe katılabilirsin!";
+            case "langMsgRankCheckNotEligible": return "⏳ %user%, %system% rütben \"%rank%\" (%points%/%requiredPoints% puan) — \"%required%\" için %needed% puan daha gerekiyor!";
+            case "langMsgRankCheckDisabled": return "ℹ️ %user%, çekiliş için şu anda rütbe şartı yok.";
+            case "langMsgRankSystemNotFound": return "⚠️ %user%, \"%system%\" rütbe sistemi Streamer.bot içinde bulunamadı.";
             case "langMsgNoParticipants": return "ℹ️ '%prize%' çekilişinde katılımcı yok – çekim yapılamaz.";
             case "langMsgNoEligibleReroll": return "ℹ️ '%prize%' için yeniden çekilebilecek katılımcı kalmadı.";
             case "langMsgDrawing": return "🎲 '%prize%' kazananı çekiliyor... Bol şans!";
@@ -4398,6 +4670,11 @@ public class CPHInline
             case "langMsgFollowInfoMissing": return "⚠️ %user%, volgstatus kon niet worden gecontroleerd (controleer Streamer.bot-setup).";
             case "langMsgRequireSub": return "❌ %user%, deze giveaway is alleen voor abonnees!";
             case "langMsgRequireVip": return "❌ %user%, deze giveaway is alleen voor VIP's!";
+            case "langMsgRequireRank": return "❌ %user%, je hebt minimaal rang \"%required%\" in %system% nodig (huidig: %rank%, nog %needed% punten nodig)!";
+            case "langMsgRankCheckEligible": return "✅ %user%, je %system%-rang is \"%rank%\" (%points% punten) — je mag meedoen aan de giveaway!";
+            case "langMsgRankCheckNotEligible": return "⏳ %user%, je %system%-rang is \"%rank%\" (%points%/%requiredPoints% punten) — nog %needed% punten nodig voor \"%required%\"!";
+            case "langMsgRankCheckDisabled": return "ℹ️ %user%, er is momenteel geen rang vereist voor de giveaway.";
+            case "langMsgRankSystemNotFound": return "⚠️ %user%, rangsysteem \"%system%\" niet gevonden in Streamer.bot.";
             case "langMsgNoParticipants": return "ℹ️ Geen deelnemers in '%prize%' – trekking niet mogelijk.";
             case "langMsgNoEligibleReroll": return "ℹ️ Geen deelnemers meer over voor een reroll in '%prize%'.";
             case "langMsgDrawing": return "🎲 Winnaar voor '%prize%' wordt getrokken... Veel succes!";
@@ -4453,6 +4730,11 @@ public class CPHInline
             case "langMsgFollowInfoMissing": return "⚠️ %user%, nie można sprawdzić statusu obserwowania (sprawdź konfigurację Streamer.bot).";
             case "langMsgRequireSub": return "❌ %user%, ten giveaway jest tylko dla subskrybentów!";
             case "langMsgRequireVip": return "❌ %user%, ten giveaway jest tylko dla VIP-ów!";
+            case "langMsgRequireRank": return "❌ %user%, wymagana jest co najmniej ranga \"%required%\" w %system% (obecna: %rank%, brakuje %needed% pkt)!";
+            case "langMsgRankCheckEligible": return "✅ %user%, twoja ranga %system% to \"%rank%\" (%points% pkt) — możesz wziąć udział w giveawayu!";
+            case "langMsgRankCheckNotEligible": return "⏳ %user%, twoja ranga %system% to \"%rank%\" (%points%/%requiredPoints% pkt) — brakuje %needed% pkt do \"%required%\"!";
+            case "langMsgRankCheckDisabled": return "ℹ️ %user%, obecnie żadna ranga nie jest wymagana do udziału w giveawayu.";
+            case "langMsgRankSystemNotFound": return "⚠️ %user%, nie znaleziono systemu rang \"%system%\" w Streamer.bot.";
             case "langMsgNoParticipants": return "ℹ️ Brak uczestników w '%prize%' – nie można wylosować.";
             case "langMsgNoEligibleReroll": return "ℹ️ Brak pozostałych uczestników do ponownego losowania '%prize%'.";
             case "langMsgDrawing": return "🎲 Losowanie zwycięzcy '%prize%'... Powodzenia!";

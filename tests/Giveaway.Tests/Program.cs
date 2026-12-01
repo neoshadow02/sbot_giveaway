@@ -941,6 +941,74 @@ public class Program
                 sut.HandleGiveawayCommand();
                 AssertEqual(0, sut.CPH.SetGlobalVarCalls, "Unchanged settings should trigger 0 SetGlobalVar disk writes");
             });
+
+            // 14. Multirank Eligibility Gate + Currency Deduction + !giveawayrank Check Command
+            RunTest("Multirank_EligibilityGate_CurrencyDeduction_And_CheckRankCommand", () =>
+            {
+                var sut = CreateSut(tempDir, "de");
+                sut.CPH.Globals["Giveaway"] = "[{\"Rank\":\"nicht berechtigt\",\"Points\":0},{\"Rank\":\"berechtigt\",\"Points\":480}]";
+                sut.CPH.Globals["GIVEAWAY_giveawayRankSystemName"] = "Giveaway";
+                sut.CPH.Globals["GIVEAWAY_giveawayRequiredRank"] = "berechtigt";
+                sut.CPH.Globals["GIVEAWAY_giveawayJoinCommand"] = "!geiern";
+                sut.CPH.Globals["GIVEAWAY_giveawayCurrencySystem"] = "uservar";
+                sut.CPH.Globals["GIVEAWAY_giveawayCurrencyVarName"] = "points";
+                sut.CPH.Globals["GIVEAWAY_giveawayCurrencyLabel"] = "Rubine";
+                sut.CPH.Globals["GIVEAWAY_giveawayTicketCost"] = "100";
+
+                // Link has 479 Giveaway points (nicht berechtigt) + 500 Rubine
+                sut.CPH.SetTwitchUserVar("link", "watchtimePoints_Giveaway", 479, true);
+                sut.CPH.SetTwitchUserVar("link", "points", 500, true);
+
+                // Zelda has 480 Giveaway points (berechtigt) + 500 Rubine
+                sut.CPH.SetTwitchUserVar("zelda", "watchtimePoints_Giveaway", 480, true);
+                sut.CPH.SetTwitchUserVar("zelda", "points", 500, true);
+
+                // CheckGiveawayRank works even BEFORE giveaway opens
+                sut.CPH.Args.Clear();
+                sut.CPH.Args["userName"] = "link";
+                sut.CPH.Args["user"] = "Link";
+                sut.CheckGiveawayRank();
+                AssertTrue(sut.CPH.SentMessages[0].Contains("nicht berechtigt") && sut.CPH.SentMessages[0].Contains("1"), "Link should see missing 1 point for berechtigt");
+
+                sut.CPH.SentMessages.Clear();
+                sut.CPH.Args.Clear();
+                sut.CPH.Args["userName"] = "zelda";
+                sut.CPH.Args["user"] = "Zelda";
+                sut.CheckGiveawayRank();
+                AssertTrue(sut.CPH.SentMessages[0].Contains("berechtigt") && sut.CPH.SentMessages[0].Contains("480"), "Zelda should be reported as eligible");
+
+                // Open giveaway
+                sut.CPH.SentMessages.Clear();
+                sut.CPH.Args.Clear();
+                sut.CPH.Args["rawInput"] = "open 5 Master Sword";
+                sut.HandleGiveawayCommand();
+
+                // Link tries to join -> blocked by rank, 0 Rubine deducted!
+                sut.CPH.SentMessages.Clear();
+                sut.CPH.Args.Clear();
+                sut.CPH.Args["userId"] = "101";
+                sut.CPH.Args["userName"] = "link";
+                sut.CPH.Args["user"] = "Link";
+                sut.CPH.Args["input0"] = "2";
+                sut.JoinGiveaway();
+                AssertTrue(sut.CPH.SentMessages[0].Contains("berechtigt"), "Link must be rejected due to rank");
+                AssertEqual(500, sut.CPH.GetTwitchUserVar<int>("link", "points", true), "Rejected user must NOT lose currency");
+
+                // Zelda joins with 2 tickets -> allowed AND 200 Rubine deducted!
+                sut.CPH.SentMessages.Clear();
+                sut.CPH.Args.Clear();
+                sut.CPH.Args["userId"] = "102";
+                sut.CPH.Args["userName"] = "zelda";
+                sut.CPH.Args["user"] = "Zelda";
+                sut.CPH.Args["input0"] = "2";
+                sut.JoinGiveaway();
+                AssertEqual(300, sut.CPH.GetTwitchUserVar<int>("zelda", "points", true), "Eligible user must still pay ticket currency (500 - 200 = 300)");
+
+                JObject stateObj = JObject.Parse(sut.CPH.GetGlobalVar<string>("GIVEAWAY_state_json", true));
+                AssertEqual(1, ((JArray)stateObj["Participants"]).Count, "Only Zelda should be in participants");
+                AssertEqual("Giveaway", stateObj["RankSystemName"].ToString());
+                AssertEqual("berechtigt", stateObj["RequiredRank"].ToString());
+            });
         }
         finally
         {

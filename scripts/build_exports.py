@@ -43,6 +43,7 @@ UPDATE_DOWNLOAD_ACTION_ID = stable_guid("action:update_download")
 JOIN_ACTION_ID = stable_guid("action:join")
 CLAIM_ACTION_ID = stable_guid("action:claim")
 MY_TICKETS_ACTION_ID = stable_guid("action:my_tickets")
+CHECK_RANK_ACTION_ID = stable_guid("action:check_rank")
 CONTROL_ACTION_ID = stable_guid("action:control")
 TICK_TIMER_ACTION_ID = stable_guid("action:tick_timer")
 
@@ -314,6 +315,8 @@ def build_settings_config_action():
                 ("giveawayMinFollowMinutes", "0"),
                 ("giveawayRequireSubscriber", "false"),
                 ("giveawayRequireVip", "false"),
+                ("giveawayRankSystemName", ""),
+                ("giveawayRequiredRank", ""),
             ],
         ),
         build_group(
@@ -422,6 +425,11 @@ def build_settings_language_action():
                 ("langMsgFollowInfoMissing", "⚠️ %user%, Follow-Status konnte nicht geprüft werden (Streamer.bot-Setup prüfen)."),
                 ("langMsgRequireSub", "❌ %user%, dieses Giveaway ist nur für Subscriber!"),
                 ("langMsgRequireVip", "❌ %user%, dieses Giveaway ist nur für VIPs!"),
+                ("langMsgRequireRank", "❌ %user%, du benötigst mindestens den Rang \"%required%\" im System %system% (aktuell: %rank%, noch %needed% Punkte fehlen)!"),
+                ("langMsgRankCheckEligible", "✅ %user%, dein %system%-Rang ist \"%rank%\" (%points% Punkte) – du bist für das Giveaway berechtigt!"),
+                ("langMsgRankCheckNotEligible", "⏳ %user%, dein %system%-Rang ist \"%rank%\" (%points%/%requiredPoints% Punkte) – dir fehlen noch %needed% Punkte für \"%required%\"!"),
+                ("langMsgRankCheckDisabled", "ℹ️ %user%, aktuell ist kein Rang-System für das Giveaway erforderlich."),
+                ("langMsgRankSystemNotFound", "⚠️ %user%, das Rang-System \"%system%\" wurde in Streamer.bot nicht gefunden."),
             ],
         ),
         build_subgroup(
@@ -490,6 +498,7 @@ def build_export_objects(main_cs_bytes: bytes, version: str):
     cmd_join_id = stable_guid("cmd:join")
     cmd_claim_id = stable_guid("cmd:claim")
     cmd_tickets_id = stable_guid("cmd:tickets")
+    cmd_rank_id = stable_guid("cmd:giveawayRank")
     cmd_control_id = stable_guid("cmd:giveaway")
     cmd_update_id = stable_guid("cmd:giveawayUpdate")
     cmd_getupdate_id = stable_guid("cmd:giveawayGetUpdate")
@@ -498,6 +507,7 @@ def build_export_objects(main_cs_bytes: bytes, version: str):
         make_command(cmd_join_id, "!join\r\n!enter", "[Giveaway]"),
         make_command(cmd_claim_id, "!claim", "[Giveaway]"),
         make_command(cmd_tickets_id, "!tickets\r\n!mychance", "[Giveaway]"),
+        make_command(cmd_rank_id, "!giveawayrank", "[Giveaway]"),
         make_command(cmd_control_id, "!giveaway", "[Giveaway]", sources=7),
         make_command(cmd_update_id, "!giveawayUpdate", "[Giveaway]"),
         make_command(cmd_getupdate_id, "!giveawayGetUpdate", "[Giveaway]"),
@@ -584,6 +594,15 @@ def build_export_objects(main_cs_bytes: bytes, version: str):
             triggers=[make_command_trigger(cmd_tickets_id, stable_guid("trig:tickets"))],
             sub_actions=[
                 make_exec_method("CheckMyTickets", stable_guid("sub:tickets_exec"), 0),
+            ],
+        ),
+        make_action(
+            action_id=CHECK_RANK_ACTION_ID,
+            name="[Giveaway] Check Rank",
+            group="[Giveaway] 01 - Viewer Commands",
+            triggers=[make_command_trigger(cmd_rank_id, stable_guid("trig:rank"))],
+            sub_actions=[
+                make_exec_method("CheckGiveawayRank", stable_guid("sub:rank_exec"), 0),
             ],
         ),
         make_action(

@@ -16,7 +16,7 @@ public class CPHInline
     // =========================================================================
     // PROJECT & UPDATE CONSTANTS
     // =========================================================================
-    private const string ScriptVersion = "1.0.5";
+    private const string ScriptVersion = "1.0.6";
     private const string GitHubRepoOwner = "neoshadow02";
     private const string GitHubRepoName = "sbot_giveaway";
     private const string GitHubLatestReleaseUrl = "https://api.github.com/repos/" + GitHubRepoOwner + "/" + GitHubRepoName + "/releases/latest";
@@ -114,6 +114,12 @@ public class CPHInline
     // =========================================================================
     private static readonly object StateLock = new object();
     private static readonly Dictionary<string, bool> InFlightPurchases = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+
+    // Snapshot of the current action's args per thread so concurrent Execute C# Method calls
+    // (such as the 1-second TimerTick) on Streamer.bot's shared CPHInline singleton instance
+    // can NEVER overwrite this.args mid-execution.
+    [ThreadStatic]
+    private static Dictionary<string, object> _threadArgs;
 
     private static readonly TimeSpan RegexTimeout = TimeSpan.FromMilliseconds(200);
     private static readonly Regex StrictTagNameRegex = new Regex(
@@ -275,6 +281,7 @@ public class CPHInline
 
     public bool InitGiveaway()
     {
+        bool ownedScope = BeginArgsScope(out Dictionary<string, object> prevArgs);
         try
         {
             string lang = GetLanguage();
@@ -287,6 +294,10 @@ public class CPHInline
         {
             CPH.LogError($"{LogTag} Error in InitGiveaway: {SanitizeLogText(ex.Message)}");
         }
+        finally
+        {
+            if (ownedScope) EndArgsScope(prevArgs);
+        }
         return true;
     }
 
@@ -295,6 +306,7 @@ public class CPHInline
     // =========================================================================
     public bool HandleGiveawayCommand()
     {
+        bool ownedScope = BeginArgsScope(out Dictionary<string, object> prevArgs);
         try
         {
             string lang = GetLanguage();
@@ -302,7 +314,7 @@ public class CPHInline
 
             string rawInput = ResolveCommandInput();
             string[] tokens = rawInput.Split(new char[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
-            CPH.LogInfo($"{LogTag} v{ScriptVersion} HandleGiveawayCommand: resolved='{SanitizeLogText(rawInput)}' (tokens={tokens.Length}, argsCount={(args != null ? args.Count : -1)})");
+            CPH.LogInfo($"{LogTag} v{ScriptVersion} HandleGiveawayCommand: resolved='{SanitizeLogText(rawInput)}' (tokens={tokens.Length}, argsCount={(_threadArgs != null ? _threadArgs.Count : -1)})");
             if (tokens.Length == 0)
             {
                 return ShowGiveawayStatus(lang);
@@ -375,6 +387,10 @@ public class CPHInline
             CPH.LogError($"{LogTag} Error in HandleGiveawayCommand: {SanitizeLogText(ex.Message)}");
             return true;
         }
+        finally
+        {
+            if (ownedScope) EndArgsScope(prevArgs);
+        }
     }
 
     // =========================================================================
@@ -382,6 +398,7 @@ public class CPHInline
     // =========================================================================
     public bool OpenGiveaway()
     {
+        bool ownedScope = BeginArgsScope(out Dictionary<string, object> prevArgs);
         try
         {
             string lang = GetLanguage();
@@ -392,6 +409,10 @@ public class CPHInline
         {
             CPH.LogError($"{LogTag} Error in OpenGiveaway: {SanitizeLogText(ex.Message)}");
             return true;
+        }
+        finally
+        {
+            if (ownedScope) EndArgsScope(prevArgs);
         }
     }
 
@@ -557,6 +578,7 @@ public class CPHInline
 
     public bool JoinGiveaway()
     {
+        bool ownedScope = BeginArgsScope(out Dictionary<string, object> prevArgs);
         try
         {
             string lang = GetStoredLanguageFast();
@@ -840,11 +862,16 @@ public class CPHInline
         {
             CPH.LogError($"{LogTag} Error in JoinGiveaway: {SanitizeLogText(ex.Message)}");
         }
+        finally
+        {
+            if (ownedScope) EndArgsScope(prevArgs);
+        }
         return true;
     }
 
     public bool CheckMyTickets()
     {
+        bool ownedScope = BeginArgsScope(out Dictionary<string, object> prevArgs);
         try
         {
             string lang = GetStoredLanguageFast();
@@ -895,11 +922,16 @@ public class CPHInline
         {
             CPH.LogError($"{LogTag} Error in CheckMyTickets: {SanitizeLogText(ex.Message)}");
         }
+        finally
+        {
+            if (ownedScope) EndArgsScope(prevArgs);
+        }
         return true;
     }
 
     public bool CloseGiveaway()
     {
+        bool ownedScope = BeginArgsScope(out Dictionary<string, object> prevArgs);
         try
         {
             string lang = GetLanguage();
@@ -910,6 +942,10 @@ public class CPHInline
         {
             CPH.LogError($"{LogTag} Error in CloseGiveaway: {SanitizeLogText(ex.Message)}");
             return true;
+        }
+        finally
+        {
+            if (ownedScope) EndArgsScope(prevArgs);
         }
     }
 
@@ -963,6 +999,7 @@ public class CPHInline
 
     public bool DrawWinner()
     {
+        bool ownedScope = BeginArgsScope(out Dictionary<string, object> prevArgs);
         try
         {
             string lang = GetLanguage();
@@ -974,10 +1011,15 @@ public class CPHInline
             CPH.LogError($"{LogTag} Error in DrawWinner: {SanitizeLogText(ex.Message)}");
             return true;
         }
+        finally
+        {
+            if (ownedScope) EndArgsScope(prevArgs);
+        }
     }
 
     public bool RerollWinner()
     {
+        bool ownedScope = BeginArgsScope(out Dictionary<string, object> prevArgs);
         try
         {
             string lang = GetLanguage();
@@ -988,6 +1030,10 @@ public class CPHInline
         {
             CPH.LogError($"{LogTag} Error in RerollWinner: {SanitizeLogText(ex.Message)}");
             return true;
+        }
+        finally
+        {
+            if (ownedScope) EndArgsScope(prevArgs);
         }
     }
 
@@ -1168,6 +1214,7 @@ public class CPHInline
 
     public bool ClaimGiveaway()
     {
+        bool ownedScope = BeginArgsScope(out Dictionary<string, object> prevArgs);
         try
         {
             string lang = GetStoredLanguageFast();
@@ -1231,11 +1278,16 @@ public class CPHInline
         {
             CPH.LogError($"{LogTag} Error in ClaimGiveaway: {SanitizeLogText(ex.Message)}");
         }
+        finally
+        {
+            if (ownedScope) EndArgsScope(prevArgs);
+        }
         return true;
     }
 
     public bool CancelGiveaway()
     {
+        bool ownedScope = BeginArgsScope(out Dictionary<string, object> prevArgs);
         try
         {
             string lang = GetLanguage();
@@ -1246,6 +1298,10 @@ public class CPHInline
         {
             CPH.LogError($"{LogTag} Error in CancelGiveaway: {SanitizeLogText(ex.Message)}");
             return true;
+        }
+        finally
+        {
+            if (ownedScope) EndArgsScope(prevArgs);
         }
     }
 
@@ -1303,6 +1359,7 @@ public class CPHInline
 
     public bool ResetGiveaway()
     {
+        bool ownedScope = BeginArgsScope(out Dictionary<string, object> prevArgs);
         try
         {
             string lang = GetLanguage();
@@ -1313,6 +1370,10 @@ public class CPHInline
         {
             CPH.LogError($"{LogTag} Error in ResetGiveaway: {SanitizeLogText(ex.Message)}");
             return true;
+        }
+        finally
+        {
+            if (ownedScope) EndArgsScope(prevArgs);
         }
     }
 
@@ -2440,6 +2501,7 @@ public class CPHInline
     // =========================================================================
     public bool CheckForUpdate()
     {
+        bool ownedScope = BeginArgsScope(out Dictionary<string, object> prevArgs);
         try
         {
             string lang = GetLanguage();
@@ -2453,11 +2515,16 @@ public class CPHInline
         {
             CPH.LogError($"{LogTag} Error in CheckForUpdate: {SanitizeLogText(ex.Message)}");
         }
+        finally
+        {
+            if (ownedScope) EndArgsScope(prevArgs);
+        }
         return true;
     }
 
     public bool CheckUpdateManual()
     {
+        bool ownedScope = BeginArgsScope(out Dictionary<string, object> prevArgs);
         try
         {
             string lang = GetLanguage();
@@ -2491,11 +2558,16 @@ public class CPHInline
         {
             CPH.LogError($"{LogTag} Error in CheckUpdateManual: {SanitizeLogText(ex.Message)}");
         }
+        finally
+        {
+            if (ownedScope) EndArgsScope(prevArgs);
+        }
         return true;
     }
 
     public bool DownloadUpdate()
     {
+        bool ownedScope = BeginArgsScope(out Dictionary<string, object> prevArgs);
         try
         {
             string lang = GetLanguage();
@@ -2506,6 +2578,10 @@ public class CPHInline
         catch (Exception ex)
         {
             CPH.LogError($"{LogTag} Error in DownloadUpdate: {SanitizeLogText(ex.Message)}");
+        }
+        finally
+        {
+            if (ownedScope) EndArgsScope(prevArgs);
         }
         return true;
     }
@@ -3364,9 +3440,91 @@ public class CPHInline
     // =========================================================================
     // 11 - ARGUMENT, CONFIG & FORMATTING HELPERS
     // =========================================================================
+    private bool BeginArgsScope(out Dictionary<string, object> previous)
+    {
+        previous = _threadArgs;
+        if (_threadArgs != null)
+            return false;
+
+        var snap = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
+        for (int attempt = 0; attempt < 3; attempt++)
+        {
+            try
+            {
+                IDictionary<string, object> src = args;
+                if (src != null)
+                {
+                    snap.Clear();
+                    foreach (KeyValuePair<string, object> kvp in src)
+                    {
+                        if (!string.IsNullOrEmpty(kvp.Key))
+                            snap[kvp.Key] = kvp.Value;
+                    }
+                }
+                break;
+            }
+            catch
+            {
+                // Retry once if Streamer.bot concurrently mutated the shared args dictionary
+            }
+        }
+
+        _threadArgs = snap;
+        return true;
+    }
+
+    private void EndArgsScope(Dictionary<string, object> previous)
+    {
+        _threadArgs = previous;
+    }
+
+    private bool TryGetScopedArg(string key, out object value)
+    {
+        value = null;
+        if (string.IsNullOrEmpty(key))
+            return false;
+
+        Dictionary<string, object> scoped = _threadArgs;
+        if (scoped != null)
+            return scoped.TryGetValue(key, out value) && value != null;
+
+        try
+        {
+            IDictionary<string, object> src = args;
+            if (src != null)
+            {
+                if (src.TryGetValue(key, out object directObj) && directObj != null)
+                {
+                    value = directObj;
+                    return true;
+                }
+                foreach (KeyValuePair<string, object> kvp in src)
+                {
+                    if (string.Equals(kvp.Key, key, StringComparison.OrdinalIgnoreCase) && kvp.Value != null)
+                    {
+                        value = kvp.Value;
+                        return true;
+                    }
+                }
+            }
+        }
+        catch { }
+
+        if (CPH.TryGetArg(key, out object cphObj) && cphObj != null)
+        {
+            value = cphObj;
+            return true;
+        }
+        return false;
+    }
+
     private void SetVar(string key, string value)
     {
-        CPH.SetGlobalVar(key, value ?? "", true);
+        string normalized = value ?? "";
+        string existing = CPH.GetGlobalVar<string>(key, true);
+        if (existing != null && string.Equals(existing, normalized, StringComparison.Ordinal))
+            return;
+        CPH.SetGlobalVar(key, normalized, true);
     }
 
     private string GetArgString(string key)
@@ -3376,30 +3534,22 @@ public class CPHInline
 
     private string GetArgStringRaw(string key)
     {
-        if (args != null)
-        {
-            if (args.TryGetValue(key, out object directObj) && directObj != null)
-                return directObj.ToString();
-
-            foreach (KeyValuePair<string, object> kvp in args)
-            {
-                if (string.Equals(kvp.Key, key, StringComparison.OrdinalIgnoreCase) && kvp.Value != null)
-                    return kvp.Value.ToString();
-            }
-        }
-
-        if (CPH.TryGetArg(key, out string strVal) && !string.IsNullOrEmpty(strVal))
-            return strVal;
-        if (CPH.TryGetArg(key, out object objVal) && objVal != null)
-            return objVal.ToString();
+        if (TryGetScopedArg(key, out object val) && val != null)
+            return val.ToString();
         return "";
     }
 
     private int GetArgIntOrZero(string key)
     {
-        if (CPH.TryGetArg(key, out int iv)) return iv;
-        string s = GetArgString(key);
-        return int.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsed) ? parsed : 0;
+        if (TryGetScopedArg(key, out object val) && val != null)
+        {
+            if (val is int iv) return iv;
+            if (val is long lv && lv >= int.MinValue && lv <= int.MaxValue) return (int)lv;
+            string s = val.ToString().Trim();
+            if (int.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsed))
+                return parsed;
+        }
+        return 0;
     }
 
     private bool IsArgTrue(string key)
@@ -3409,15 +3559,14 @@ public class CPHInline
 
     private bool TryGetArgBool(string key, out bool result)
     {
-        if (CPH.TryGetArg(key, out bool boolVal))
+        if (TryGetScopedArg(key, out object val) && val != null)
         {
-            result = boolVal;
-            return true;
-        }
-        string strVal = GetArgString(key);
-        if (!string.IsNullOrEmpty(strVal))
-        {
-            string s = strVal.ToLowerInvariant();
+            if (val is bool boolVal)
+            {
+                result = boolVal;
+                return true;
+            }
+            string s = val.ToString().Trim().ToLowerInvariant();
             if (s == "true" || s == "1" || s == "yes" || s == "ja" || s == "on") { result = true; return true; }
             if (s == "false" || s == "0" || s == "no" || s == "nein" || s == "off") { result = false; return true; }
         }
@@ -3738,7 +3887,7 @@ public class CPHInline
 
     private void SyncArgIfPresent(string argName, string globalVarName)
     {
-        if (CPH.TryGetArg(argName, out object obj) && obj != null)
+        if (TryGetScopedArg(argName, out object obj) && obj != null)
         {
             SetVar(globalVarName, obj.ToString().Trim());
         }

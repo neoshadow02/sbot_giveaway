@@ -62,7 +62,15 @@ public class MockCph
         return default(T);
     }
 
-    public void SetGlobalVar(string varName, object value, bool persisted = true) { Globals[varName] = value; }
+    public int SetGlobalVarCalls = 0;
+    public Action<string, object> OnSetGlobalVar;
+
+    public void SetGlobalVar(string varName, object value, bool persisted = true)
+    {
+        SetGlobalVarCalls++;
+        Globals[varName] = value;
+        if (OnSetGlobalVar != null) OnSetGlobalVar(varName, value);
+    }
 
     public T GetTwitchUserVar<T>(string userName, string varName, bool persisted = true)
     {
@@ -836,6 +844,58 @@ public class Program
                 sut.HandleGiveawayCommand();
                 JObject s6 = JObject.Parse(sut.CPH.GetGlobalVar<string>("GIVEAWAY_state_json", true));
                 AssertEqual("IDLE", s6["Status"].ToString(), "rawInput with leading !giveaway prefix must still dispatch cancel");
+            });
+
+            // 13. Concurrency: TimerTick overwriting shared this.args mid-execution + skipping unchanged SetGlobalVar writes
+            RunTest("Concurrency_TimerTickOverwritingSharedArgs_And_SkipUnchangedGlobalWrites", () =>
+            {
+                var sut = CreateSut(tempDir, "de");
+                sut.CPH.Globals["GIVEAWAY_giveawayTicketCost"] = "0";
+                sut.CPH.Globals["GIVEAWAY_giveawayAutoDrawOnClose"] = "true";
+
+                sut.CPH.Args["giveawayLanguage"] = "de";
+                sut.CPH.Args["giveawayDefaultPrize"] = "Mystery Prize";
+                sut.CPH.Args["rawInput"] = "create \"Steam Key\"";
+                sut.HandleGiveawayCommand();
+
+                // Simulate Streamer.bot's 1-second TimerTick overwriting shared `this.args` with 13 timer args
+                // right during SyncSettingsFromArgs (when the first setting write happens)!
+                bool clobbered = false;
+                sut.CPH.OnSetGlobalVar = (k, v) =>
+                {
+                    if (!clobbered)
+                    {
+                        clobbered = true;
+                        sut.CPH.Args.Clear();
+                        sut.CPH.Args["__source"] = "TimedAction";
+                        sut.CPH.Args["timerName"] = "Giveaway Tick Timer";
+                    }
+                };
+
+                sut.CPH.Args.Clear();
+                sut.CPH.Args["giveawayLanguage"] = "de";
+                sut.CPH.Args["giveawayDefaultPrize"] = "Updated Prize"; // forces at least 1 SetGlobalVar write -> triggers clobber
+                sut.CPH.Args["command"] = "!giveaway";
+                sut.CPH.Args["rawInput"] = "close";
+                sut.CPH.Args["user"] = "NEoShadow02";
+                sut.CPH.Args["userName"] = "neoshadow02";
+                sut.CPH.Args["userId"] = "36432871";
+                sut.CPH.Args["broadcastUserId"] = "36432871";
+                sut.HandleGiveawayCommand();
+
+                AssertTrue(clobbered, "Test must have simulated shared args clobber");
+                JObject closedState = JObject.Parse(sut.CPH.GetGlobalVar<string>("GIVEAWAY_state_json", true));
+                AssertEqual("CLOSED", closedState["Status"].ToString(), "!giveaway close must still succeed when TimerTick clobbers shared args");
+
+                // Unchanged settings must cause ZERO SetGlobalVar writes on subsequent status command
+                sut.CPH.OnSetGlobalVar = null;
+                sut.CPH.Args.Clear();
+                sut.CPH.Args["giveawayLanguage"] = "de";
+                sut.CPH.Args["giveawayDefaultPrize"] = "Updated Prize";
+                sut.CPH.Args["rawInput"] = "status";
+                sut.CPH.SetGlobalVarCalls = 0;
+                sut.HandleGiveawayCommand();
+                AssertEqual(0, sut.CPH.SetGlobalVarCalls, "Unchanged settings should trigger 0 SetGlobalVar disk writes");
             });
         }
         finally

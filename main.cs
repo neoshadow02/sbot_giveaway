@@ -6223,6 +6223,9 @@ public class CPHInline
               <Trigger Property=""IsMouseOver"" Value=""True"">
                 <Setter TargetName=""box"" Property=""BorderBrush"" Value=""#A970FF""/>
               </Trigger>
+              <Trigger Property=""IsEnabled"" Value=""False"">
+                <Setter Property=""Opacity"" Value=""0.45""/>
+              </Trigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>
         </Setter.Value>
@@ -6463,7 +6466,7 @@ public class CPHInline
                 <Grid.ColumnDefinitions><ColumnDefinition Width=""*""/> <ColumnDefinition Width=""10""/> <ColumnDefinition Width=""*""/></Grid.ColumnDefinitions>
                 <StackPanel Grid.Column=""0"">
                   <TextBlock Text=""Teilnahme-Befehl"" Style=""{StaticResource FieldLabelStyle}""/>
-                  <TextBox x:Name=""TxtJoinCommand"" Style=""{StaticResource DarkTextBox}"" Height=""30""/>
+                  <ComboBox x:Name=""CmbJoinCommand"" Style=""{StaticResource DarkComboBox}"" Height=""30""/>
                 </StackPanel>
                 <StackPanel Grid.Column=""2"">
                   <TextBlock Text=""Overlay Auto-Hide (Sek.)"" Style=""{StaticResource FieldLabelStyle}""/>
@@ -6660,7 +6663,7 @@ public class CPHInline
               </Grid>
 
               <Border Background=""#17171E"" BorderBrush=""#2E2E3E"" BorderThickness=""1"" CornerRadius=""6"" Padding=""9,6"" Margin=""0,0,0,10"">
-                <TextBlock Text=""💡 Hinweis für Follower-Checks: In '[Giveaway] Join / Buy Tickets' vor JoinGiveaway die Sub-Action 'Twitch → Followers → Get Follow Age Info for Target (User)' einfügen."" Style=""{StaticResource HintStyle}""/>
+                <TextBlock Text=""✅ Follower-Check aktivierbar: Die Sub-Action 'Twitch → Followers → Get Follow Age Info for Target (User)' ist automatisch in '[Giveaway] Join / Buy Tickets' enthalten."" Style=""{StaticResource HintStyle}""/>
               </Border>
 
               <Grid Margin=""0,0,0,10"">
@@ -6796,6 +6799,30 @@ public class CPHInline
         <Border Grid.Column=""0"" Style=""{StaticResource CardStyle}"">
           <DockPanel LastChildFill=""False"">
             <StackPanel DockPanel.Dock=""Top"">
+              <DockPanel Margin=""0,0,0,8"">
+                <TextBlock Text=""📡 LIVE-STATUS &amp; WARTUNG (1s AUTO-REFRESH)"" Foreground=""#D7C2FF"" FontWeight=""Bold"" FontSize=""12.5"" VerticalAlignment=""Center""/>
+                <StackPanel DockPanel.Dock=""Right"" Orientation=""Horizontal"" HorizontalAlignment=""Right"" VerticalAlignment=""Center"">
+                  <Ellipse x:Name=""EllLiveDot"" Width=""8"" Height=""8"" Fill=""#22C55E"" Margin=""0,0,6,0""/>
+                  <TextBlock x:Name=""TxtLiveBadge"" Text=""BEREIT"" Foreground=""#4ADE80"" FontSize=""11.5"" FontWeight=""Bold""/>
+                </StackPanel>
+              </DockPanel>
+              <Border Height=""1"" Background=""#30303E"" Margin=""0,0,0,12""/>
+
+              <Border Background=""#17171E"" BorderBrush=""#3E3E54"" BorderThickness=""1"" CornerRadius=""6"" Padding=""12,10"" Margin=""0,0,0,14"">
+                <TextBlock x:Name=""TxtLiveBox"" Foreground=""#E8E8F4"" FontSize=""12.5"" TextWrapping=""Wrap"" LineHeight=""20""/>
+              </Border>
+
+              <Button x:Name=""BtnReloadSettings"" Content=""🔄 settings.json von Disk neu laden"" Style=""{StaticResource DarkButton}"" Margin=""0,0,0,9""/>
+              <Button x:Name=""BtnOpenGitHub"" Content=""🌐 GitHub-Repository öffnen"" Style=""{StaticResource DarkButton}""/>
+            </StackPanel>
+
+            <TextBlock DockPanel.Dock=""Bottom"" Text=""Hinweis: Änderungen werden nach Klick auf „Speichern“ sofort von allen laufenden Actions übernommen."" Style=""{StaticResource HintStyle}""/>
+          </DockPanel>
+        </Border>
+
+        <Border Grid.Column=""2"" Style=""{StaticResource CardStyle}"">
+          <DockPanel LastChildFill=""False"">
+            <StackPanel DockPanel.Dock=""Top"">
               <TextBlock Text=""🛠️ DIAGNOSE, DEBUG &amp; ABLAGE"" Style=""{StaticResource CardTitleStyle}""/>
               <Border Height=""1"" Background=""#30303E"" Margin=""0,0,0,12""/>
 
@@ -6818,30 +6845,6 @@ public class CPHInline
                 <Button x:Name=""BtnMigrate"" Grid.Column=""2"" Content=""📋 Legacy-Migration"" Style=""{StaticResource AmberButton}""/>
               </Grid>
             </StackPanel>
-          </DockPanel>
-        </Border>
-
-        <Border Grid.Column=""2"" Style=""{StaticResource CardStyle}"">
-          <DockPanel LastChildFill=""False"">
-            <StackPanel DockPanel.Dock=""Top"">
-              <DockPanel Margin=""0,0,0,8"">
-                <TextBlock Text=""📡 LIVE-STATUS &amp; WARTUNG (1s AUTO-REFRESH)"" Foreground=""#D7C2FF"" FontWeight=""Bold"" FontSize=""12.5"" VerticalAlignment=""Center""/>
-                <StackPanel DockPanel.Dock=""Right"" Orientation=""Horizontal"" HorizontalAlignment=""Right"" VerticalAlignment=""Center"">
-                  <Ellipse x:Name=""EllLiveDot"" Width=""8"" Height=""8"" Fill=""#22C55E"" Margin=""0,0,6,0""/>
-                  <TextBlock x:Name=""TxtLiveBadge"" Text=""BEREIT"" Foreground=""#4ADE80"" FontSize=""11.5"" FontWeight=""Bold""/>
-                </StackPanel>
-              </DockPanel>
-              <Border Height=""1"" Background=""#30303E"" Margin=""0,0,0,12""/>
-
-              <Border Background=""#17171E"" BorderBrush=""#3E3E54"" BorderThickness=""1"" CornerRadius=""6"" Padding=""12,10"" Margin=""0,0,0,14"">
-                <TextBlock x:Name=""TxtLiveBox"" Foreground=""#E8E8F4"" FontSize=""12.5"" TextWrapping=""Wrap"" LineHeight=""20""/>
-              </Border>
-
-              <Button x:Name=""BtnReloadSettings"" Content=""🔄 settings.json von Disk neu laden"" Style=""{StaticResource DarkButton}"" Margin=""0,0,0,9""/>
-              <Button x:Name=""BtnOpenGitHub"" Content=""🌐 GitHub-Repository öffnen"" Style=""{StaticResource DarkButton}""/>
-            </StackPanel>
-
-            <TextBlock DockPanel.Dock=""Bottom"" Text=""Hinweis: Änderungen werden nach Klick auf „Speichern“ sofort von allen laufenden Actions übernommen."" Style=""{StaticResource HintStyle}""/>
           </DockPanel>
         </Border>
       </Grid>
@@ -6870,6 +6873,77 @@ public class CPHInline
     </Grid>
   </DockPanel>
 </Window>";
+    }
+
+    private List<string> LoadStreamerBotJoinCommands(string currentJoinCmd)
+    {
+        var giveawayCmds = new List<string>();
+        var otherCmds = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        Action<string, bool> addToken = delegate(string raw, bool isGiveawayGroup)
+        {
+            string tok = NormalizeCommandToken(raw, "");
+            if (string.IsNullOrEmpty(tok) || !seen.Add(tok)) return;
+            if (isGiveawayGroup) giveawayCmds.Add(tok);
+            else otherCmds.Add(tok);
+        };
+
+        try
+        {
+            string baseDir = AppDomain.CurrentDomain.BaseDirectory ?? "";
+            string[] candidates = new string[]
+            {
+                Path.Combine(baseDir, "data", "commands.json"),
+                Path.Combine(baseDir, "settings", "commands.json")
+            };
+
+            string cmdFile = null;
+            for (int i = 0; i < candidates.Length; i++)
+            {
+                if (File.Exists(candidates[i]))
+                {
+                    cmdFile = candidates[i];
+                    break;
+                }
+            }
+
+            if (cmdFile != null)
+            {
+                string json = File.ReadAllText(cmdFile, Encoding.UTF8);
+                JObject root = JObject.Parse(json);
+                JArray commandsArr = root["commands"] as JArray;
+                if (commandsArr != null)
+                {
+                    for (int i = 0; i < commandsArr.Count; i++)
+                    {
+                        JObject cmdObj = commandsArr[i] as JObject;
+                        if (cmdObj == null) continue;
+                        if (cmdObj["enabled"] != null && !cmdObj["enabled"].Value<bool>()) continue;
+                        string rawCmd = cmdObj["command"] != null ? cmdObj["command"].ToString() : "";
+                        if (string.IsNullOrWhiteSpace(rawCmd)) continue;
+                        string grp = cmdObj["group"] != null ? cmdObj["group"].ToString() : "";
+                        bool isGiveaway = grp.IndexOf("Giveaway", StringComparison.OrdinalIgnoreCase) >= 0;
+
+                        string[] parts = rawCmd.Replace("\r\n", "\n").Split(new char[] { '\n' }, StringSplitOptions.RemoveEmptyEntries);
+                        for (int p = 0; p < parts.Length; p++)
+                            addToken(parts[p], isGiveaway);
+                    }
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            CPH.LogWarn($"{LogTag} Could not read Streamer.bot commands.json: {SanitizeLogText(ex.Message)}");
+        }
+
+        addToken("!join", true);
+        addToken("!enter", true);
+        string cur = NormalizeCommandToken(currentJoinCmd, "!join");
+        addToken(cur, true);
+
+        giveawayCmds.AddRange(otherCmds);
+        return giveawayCmds;
     }
 
     private static void SelectComboByTag(ComboBox cmb, string tagValue)
@@ -6949,7 +7023,7 @@ public class CPHInline
         var txtDefaultPrize = (TextBox)win.FindName("TxtDefaultPrize");
         var txtDefaultDurationMin = (TextBox)win.FindName("TxtDefaultDurationMin");
         var txtDrawDurationMs = (TextBox)win.FindName("TxtDrawDurationMs");
-        var txtJoinCommand = (TextBox)win.FindName("TxtJoinCommand");
+        var cmbJoinCommand = (ComboBox)win.FindName("CmbJoinCommand");
         var txtOverlayAutoHideSec = (TextBox)win.FindName("TxtOverlayAutoHideSec");
         var txtReminderSeconds = (TextBox)win.FindName("TxtReminderSeconds");
         var txtWinnerActionName = (TextBox)win.FindName("TxtWinnerActionName");
@@ -7105,6 +7179,22 @@ public class CPHInline
             styleRadioCard(bdCurrUserVar, isUserVar);
             styleRadioCard(bdCurrSe, isSe);
             styleRadioCard(bdCurrNone, isNone);
+
+            txtCurrencyVarName.IsEnabled = isUserVar;
+            txtCurrencyLabel.IsEnabled = !isNone;
+            chkRefundOnCancel.IsEnabled = !isNone;
+            txtSeChannelId.IsEnabled = isSe;
+            pwdSeJwt.IsEnabled = isSe;
+            txtSeJwtPlain.IsEnabled = isSe;
+            btnToggleSeJwt.IsEnabled = isSe;
+            btnClearSeJwt.IsEnabled = isSe;
+        };
+
+        Action updateFollowerFields = delegate
+        {
+            bool reqFol = chkRequireFollower.IsChecked == true;
+            txtMinFollowDays.IsEnabled = reqFol;
+            txtMinFollowMinutes.IsEnabled = reqFol;
         };
 
         Action updateChannelCards = delegate
@@ -7279,7 +7369,14 @@ public class CPHInline
             txtDefaultPrize.Text = s.DefaultPrize ?? "Mystery Prize";
             txtDefaultDurationMin.Text = s.DefaultDurationMin.ToString(CultureInfo.InvariantCulture);
             txtDrawDurationMs.Text = s.DrawDurationMs.ToString(CultureInfo.InvariantCulture);
-            txtJoinCommand.Text = s.JoinCommand ?? "!join";
+            string joinCmdVal = NormalizeCommandToken(s.JoinCommand, "!join");
+            cmbJoinCommand.Items.Clear();
+            List<string> availableJoinCmds = LoadStreamerBotJoinCommands(joinCmdVal);
+            for (int jc = 0; jc < availableJoinCmds.Count; jc++)
+                cmbJoinCommand.Items.Add(availableJoinCmds[jc]);
+            cmbJoinCommand.SelectedItem = joinCmdVal;
+            if (cmbJoinCommand.SelectedIndex < 0 && cmbJoinCommand.Items.Count > 0)
+                cmbJoinCommand.SelectedIndex = 0;
             txtOverlayAutoHideSec.Text = s.OverlayAutoHideSec.ToString(CultureInfo.InvariantCulture);
             txtReminderSeconds.Text = s.ReminderSeconds ?? "60,10";
             txtWinnerActionName.Text = s.WinnerActionName ?? "";
@@ -7319,6 +7416,7 @@ public class CPHInline
             chkRequireFollower.IsChecked = s.RequireFollower;
             txtMinFollowDays.Text = s.MinFollowDays.ToString(CultureInfo.InvariantCulture);
             txtMinFollowMinutes.Text = s.MinFollowMinutes.ToString(CultureInfo.InvariantCulture);
+            updateFollowerFields();
             chkRequireSub.IsChecked = s.RequireSubscriber;
             chkRequireVip.IsChecked = s.RequireVip;
             txtRankSystemName.Text = s.RankSystemName ?? "";
@@ -7340,6 +7438,8 @@ public class CPHInline
         rbCurrUserVar.Checked += delegate { updateCurrencyCards(); };
         rbCurrSe.Checked += delegate { updateCurrencyCards(); };
         rbCurrNone.Checked += delegate { updateCurrencyCards(); };
+        chkRequireFollower.Checked += delegate { updateFollowerFields(); };
+        chkRequireFollower.Unchecked += delegate { updateFollowerFields(); };
 
         bindToUi(working);
         refreshJwtUi();
@@ -7405,7 +7505,8 @@ public class CPHInline
         {
             string txt = txtMsgEditor.Text ?? "";
             string samplePrize = string.IsNullOrWhiteSpace(txtDefaultPrize.Text) ? "Mystery Prize" : txtDefaultPrize.Text.Trim();
-            string sampleCmd = string.IsNullOrWhiteSpace(txtJoinCommand.Text) ? "!join" : txtJoinCommand.Text.Trim();
+            string sampleCmd = cmbJoinCommand.SelectedItem != null ? cmbJoinCommand.SelectedItem.ToString().Trim() : "!join";
+            if (string.IsNullOrWhiteSpace(sampleCmd)) sampleCmd = "!join";
             string sampleClaim = string.IsNullOrWhiteSpace(txtClaimCommand.Text) ? "!claim" : txtClaimCommand.Text.Trim();
             string sampleCurr = string.IsNullOrWhiteSpace(txtCurrencyLabel.Text) ? "Rubine" : txtCurrencyLabel.Text.Trim();
             string preview = txt
@@ -7989,7 +8090,7 @@ public class CPHInline
             working.DefaultPrize = txtDefaultPrize.Text;
             working.DefaultDurationMin = durMin;
             working.DrawDurationMs = drawMs;
-            working.JoinCommand = txtJoinCommand.Text;
+            working.JoinCommand = cmbJoinCommand.SelectedItem != null ? cmbJoinCommand.SelectedItem.ToString() : "!join";
             working.OverlayAutoHideSec = hideSec;
             working.ReminderSeconds = txtReminderSeconds.Text;
             working.WinnerActionName = txtWinnerActionName.Text;

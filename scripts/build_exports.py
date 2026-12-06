@@ -151,6 +151,19 @@ def make_exec_method(method: str, guid: str, index: int, parent_id=None):
     }
 
 
+def make_twitch_follow_age_subaction(guid: str, index: int = 0, parent_id=None):
+    return {
+        "sourceType": 0,
+        "variableName": "",
+        "id": guid,
+        "weight": 0.0,
+        "type": 2002,
+        "parentId": parent_id,
+        "enabled": True,
+        "index": index,
+    }
+
+
 def make_action(
     action_id: str,
     name: str,
@@ -348,12 +361,7 @@ def build_export_objects(main_cs_bytes: bytes, version: str):
             group="[Giveaway] 01 - Viewer Commands",
             triggers=[make_command_trigger(cmd_join_id, stable_guid("trig:join"))],
             sub_actions=[
-                make_comment(
-                    "OPTIONAL (for Follower / Follow-Age criteria): Add 'Twitch -> Followers -> Get Follow Age Info for Target' (Source: User) RIGHT ABOVE Execute C# Method: JoinGiveaway.",
-                    "#FFAA00",
-                    stable_guid("sub:join_follow_hint"),
-                    0,
-                ),
+                make_twitch_follow_age_subaction(stable_guid("sub:join_follow_age"), 0),
                 make_exec_method("JoinGiveaway", stable_guid("sub:join_exec"), 1),
             ],
         ),

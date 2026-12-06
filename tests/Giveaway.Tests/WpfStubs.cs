@@ -230,6 +230,10 @@ namespace System.Windows.Controls
     public class CheckBox : UIElement
     {
         public bool? IsChecked { get; set; }
+        public event EventHandler Checked;
+        public event EventHandler Unchecked;
+        public void RaiseChecked() { Checked?.Invoke(this, EventArgs.Empty); }
+        public void RaiseUnchecked() { Unchecked?.Invoke(this, EventArgs.Empty); }
     }
 
     public class RadioButton : UIElement

@@ -184,6 +184,9 @@ public class TestableCPHInline : CPHInline
         RequestedDownloadUrls.Add(rawUrl);
         return MockDownloadImport != null ? MockDownloadImport(rawUrl, timeoutMs) : null;
     }
+    public string MockBaseDir { get; set; } = "";
+    protected override string GetBaseDirectory()
+        => !string.IsNullOrEmpty(MockBaseDir) ? MockBaseDir : base.GetBaseDirectory();
     protected override string GetPluginRootDirectory()
         => !string.IsNullOrEmpty(MockPluginRootDir) ? MockPluginRootDir : base.GetPluginRootDirectory();
     protected override bool TryCreatePluginReadmeShortcut(string pluginRoot, string repoUrl)
@@ -193,6 +196,14 @@ public class TestableCPHInline : CPHInline
     public string TestGetUpdateVersionDirectory(string ver) => GetUpdateVersionDirectory(ver);
     public string TestGetOptionalGitHubToken() => GetOptionalGitHubToken();
     public string TestGetOptionalStreamElementsJwt() => GetOptionalStreamElementsJwt();
+    public PluginSettings TestLoadSettings(bool forceReload = false) => LoadSettings(forceReload);
+    public bool TestSaveSettings(PluginSettings s) => SaveSettings(s);
+    public bool TestHasLegacySettings() => HasLegacySettings();
+    public string TestGetSettingsFilePath() => GetSettingsFilePath();
+    public string TestGetSettingsBackupsDirectory() => GetSettingsBackupsDirectory();
+    public string TestReadSecretFile(string fileName) => ReadSecretFile(fileName);
+    public bool TestSaveSecretFile(string fileName, string val) => SaveSecretFile(fileName, val);
+    public string TestBuildSettingsXaml() => BuildSettingsXaml();
     protected override string GetOptionalStreamElementsJwt()
         => !string.IsNullOrEmpty(MockStreamElementsJwt) ? MockStreamElementsJwt : base.GetOptionalStreamElementsJwt();
     protected override bool TryCopyToClipboard(string text)
@@ -266,7 +277,9 @@ public class Program
     private static TestableCPHInline CreateSut(string tempDir, string lang = "de")
     {
         var sut = new TestableCPHInline();
-        sut.MockPluginRootDir = Path.Combine(Path.Combine(tempDir, "plugins"), "sbot_giveaway");
+        string sutRoot = Path.Combine(tempDir, "sut_" + Guid.NewGuid().ToString("N"));
+        sut.MockBaseDir = sutRoot;
+        sut.MockPluginRootDir = Path.Combine(Path.Combine(sutRoot, "plugins"), "sbot_giveaway");
         sut.CPH.Globals["GIVEAWAY_giveawayCheckForUpdates"] = "false";
         sut.CPH.Globals["GIVEAWAY_giveawayLanguage"] = lang;
         sut.CPH.Globals["GIVEAWAY_giveawayDrawDurationMs"] = "0";
@@ -622,6 +635,7 @@ public class Program
             RunTest("Updater_BroadcasterOnly_UpdateSbDefault_Fallback_Full_And_Security", () =>
             {
                 var sut = CreateSut(tempDir, "de");
+                sut.CPH.Globals["GIVEAWAY_giveawayUpdateChannel"] = "stable";
                 string validPayload = BuildValidSbaePayload("9.9.0");
                 sut.MockFetchReleaseJson = (url, t) => "{\"tag_name\":\"v9.9.0\",\"html_url\":\"https://github.com/neoshadow02/sbot_giveaway/releases/tag/v9.9.0\"}";
                 sut.MockDownloadImport = (url, t) => url.EndsWith("/update.sb") ? validPayload : validPayload;
@@ -662,7 +676,8 @@ public class Program
                 sut.DownloadUpdate();
                 AssertTrue(sut.RequestedDownloadUrls[0].EndsWith("/v9.9.0/update.sb"), "Default download must fetch update.sb");
                 string expectedUpdateFile = Path.Combine(sut.TestGetUpdateVersionDirectory("9.9.0"), "update.sb");
-                AssertTrue(File.Exists(expectedUpdateFile), "update.sb must be saved to plugins/sbot_giveaway/updates/version/9.9.0/update.sb");
+                AssertTrue(File.Exists(expectedUpdateFile), "update.sb must be saved to plugins/sbot_giveaway/updates/9.9.0/update.sb");
+                AssertTrue(!expectedUpdateFile.Contains("version") && expectedUpdateFile.Replace('\\', '/').EndsWith("plugins/sbot_giveaway/updates/9.9.0/update.sb"), "Update path must be flat without version/");
                 AssertTrue(sut.CPH.SentMessages[0].Contains("update.sb"), "Success message expected");
                 AssertTrue(!sut.CPH.SentMessages[0].Contains(tempDir), "Chat message must NOT expose full local filesystem path!");
 
@@ -673,7 +688,8 @@ public class Program
                 AssertEqual(2, sut.RequestedDownloadUrls.Count, "Should fall back to import.sb");
                 AssertTrue(sut.RequestedDownloadUrls[1].EndsWith("/v9.9.0/import.sb"), "Fallback URL must be import.sb");
                 string expectedImportFile = Path.Combine(sut.TestGetUpdateVersionDirectory("9.9.0"), "import.sb");
-                AssertTrue(File.Exists(expectedImportFile), "Fallback import.sb must be saved to plugins/sbot_giveaway/updates/version/9.9.0/import.sb");
+                AssertTrue(File.Exists(expectedImportFile), "Fallback import.sb must be saved to plugins/sbot_giveaway/updates/9.9.0/import.sb");
+                AssertTrue(!expectedImportFile.Contains("version") && expectedImportFile.Replace('\\', '/').EndsWith("plugins/sbot_giveaway/updates/9.9.0/import.sb"), "Fallback import path must be flat without version/");
 
                 // Explicit 'full' flag downloads import.sb directly
                 sut.RequestedDownloadUrls.Clear();
@@ -733,6 +749,7 @@ public class Program
                 // Phishing html_url falls back to GitHubReleasesFallbackUrl
                 sut.CPH.SentMessages.Clear();
                 sut.CPH.Args.Clear();
+                sut.CPH.Globals["GIVEAWAY_giveawayUpdateChannel"] = "stable";
                 sut.MockFetchReleaseJson = (url, t) => "{\"tag_name\":\"v2.0.0\",\"html_url\":\"https://evil.example.com/phish\"}";
                 sut.CheckUpdateManual();
                 AssertTrue(sut.CPH.SentMessages[0].Contains("https://github.com/neoshadow02/sbot_giveaway/releases/latest"), "Phishing URL must fall back");
@@ -1068,6 +1085,188 @@ public class Program
                 AssertEqual(500, s3["TicketCost"].Value<int>());
                 AssertEqual("Zelda", s3["RankSystemName"].ToString());
                 AssertEqual("Held der Zeit", s3["RequiredRank"].ToString());
+            });
+
+            // 17. settings.json persistence, precedence over legacy GlobalVars, arg override & 10-backup rotation
+            RunTest("SettingsJson_SaveLoad_BackupRotation10_And_RuntimeOverride", () =>
+            {
+                var sut = CreateSut(tempDir, "de");
+                sut.CPH.Globals["GIVEAWAY_giveawayTicketCost"] = "999";
+
+                var cfg = sut.TestLoadSettings(true);
+                cfg.TicketCost = 250;
+                cfg.DefaultPrize = "GUI Schatz";
+                cfg.Language = "en";
+                AssertTrue(sut.TestSaveSettings(cfg), "Initial SaveSettings must succeed");
+                AssertTrue(File.Exists(sut.TestGetSettingsFilePath()), "settings.json file must exist");
+
+                var reloaded = sut.TestLoadSettings(true);
+                AssertEqual(250, reloaded.TicketCost);
+                AssertEqual("GUI Schatz", reloaded.DefaultPrize);
+                AssertEqual("en", reloaded.Language);
+
+                // Runtime precedence: settings.json (250) wins over legacy GlobalVar (999)
+                sut.CPH.Args.Clear();
+                sut.CPH.Args["rawInput"] = "create";
+                sut.HandleGiveawayCommand();
+                JObject stateFromSettings = JObject.Parse(sut.CPH.GetGlobalVar<string>("GIVEAWAY_state_json", true));
+                AssertEqual(250, stateFromSettings["TicketCost"].Value<int>());
+                AssertEqual("GUI Schatz", stateFromSettings["Prize"].ToString());
+
+                // Reset and verify Action-Arg overrides settings.json
+                sut.CPH.Args.Clear();
+                sut.CPH.Args["rawInput"] = "reset";
+                sut.HandleGiveawayCommand();
+
+                sut.CPH.Args.Clear();
+                sut.CPH.Args["giveawayTicketCost"] = "77";
+                sut.CPH.Args["rawInput"] = "create";
+                sut.HandleGiveawayCommand();
+                JObject stateFromArg = JObject.Parse(sut.CPH.GetGlobalVar<string>("GIVEAWAY_state_json", true));
+                AssertEqual(77, stateFromArg["TicketCost"].Value<int>());
+
+                // 12 sequential saves must rotate backups strictly down to 10 files
+                for (int i = 1; i <= 12; i++)
+                {
+                    sut.FakeUtcNow = sut.FakeUtcNow.AddSeconds(1);
+                    cfg.TicketCost = 250 + i;
+                    AssertTrue(sut.TestSaveSettings(cfg), "SaveSettings #" + i + " must succeed");
+                }
+                string[] backups = Directory.GetFiles(sut.TestGetSettingsBackupsDirectory(), "settings_*.json");
+                AssertEqual(10, backups.Length, "Backup rotation must retain max 10 backups");
+            });
+
+            // 18. HasLegacySettings ignores runtime state vars and triggers auto-migration when legacy globals exist
+            RunTest("SettingsJson_HasLegacySettings_And_AutoMigration", () =>
+            {
+                var sut = CreateSut(tempDir, "de");
+                sut.CPH.Globals.Clear();
+                sut.CPH.Globals["GIVEAWAY_state_json"] = "{}";
+                AssertTrue(!sut.TestHasLegacySettings(), "HasLegacySettings must be false when only runtime state vars exist");
+
+                sut.CPH.Globals["GIVEAWAY_giveawayDefaultPrize"] = "Legacy Preis";
+                AssertTrue(sut.TestHasLegacySettings(), "HasLegacySettings must be true when GIVEAWAY_giveaway* config exists");
+
+                var migrated = sut.TestLoadSettings(true);
+                AssertTrue(File.Exists(sut.TestGetSettingsFilePath()), "Auto-migration must create settings.json");
+                AssertEqual("Legacy Preis", migrated.DefaultPrize);
+            });
+
+            // 19. Security: StreamElements JWT stays isolated in streamelements_jwt.txt, never in settings.json
+            RunTest("Security_StreamElementsJwt_NeverStoredInSettingsJson", () =>
+            {
+                var sut = CreateSut(tempDir, "de");
+                const string secretJwt = "eyJ_TEST_SUPER_SECRET_JWT_12345";
+                AssertTrue(sut.TestSaveSecretFile("streamelements_jwt.txt", secretJwt), "SaveSecretFile must store JWT");
+
+                var cfg = sut.TestLoadSettings(true);
+                cfg.CurrencySystem = "streamelements";
+                cfg.StreamElementsChannelId = "chan_abc";
+                AssertTrue(sut.TestSaveSettings(cfg), "SaveSettings must succeed");
+
+                AssertEqual(secretJwt, sut.TestGetOptionalStreamElementsJwt());
+                string settingsContent = File.ReadAllText(sut.TestGetSettingsFilePath());
+                AssertTrue(!settingsContent.Contains(secretJwt), "settings.json must NEVER contain the StreamElements JWT");
+
+                AssertTrue(sut.TestSaveSecretFile("streamelements_jwt.txt", ""), "Clearing secret must succeed");
+                AssertEqual("", sut.TestReadSecretFile("streamelements_jwt.txt"));
+            });
+
+            // 20. Dual-Channel Updater: dev commit display format, flat path dev-<sha>, and stable rollback from -dev
+            RunTest("Updater_DualChannel_DevCommit_DisplayFormat_FlatPath_And_Rollback", () =>
+            {
+                var sut = CreateSut(tempDir, "de");
+                string devPayload = BuildValidSbaePayload("2.0.0-dev");
+                string stablePayload = BuildValidSbaePayload("1.2.0");
+
+                sut.MockFetchReleaseJson = (url, t) =>
+                {
+                    if (url.IndexOf("/commits/dev", StringComparison.OrdinalIgnoreCase) >= 0)
+                        return "{\"sha\":\"a1b2c3d4e5f60718293a4b5c6d7e8f9012345678\",\"html_url\":\"https://github.com/neoshadow02/sbot_giveaway/commit/a1b2c3d\"}";
+                    if (url.IndexOf("/releases/latest", StringComparison.OrdinalIgnoreCase) >= 0)
+                        return "{\"tag_name\":\"v1.2.0\",\"html_url\":\"https://github.com/neoshadow02/sbot_giveaway/releases/tag/v1.2.0\"}";
+                    return "";
+                };
+                sut.MockDownloadImport = (url, t) =>
+                {
+                    if (url.IndexOf("/dev/update.sb", StringComparison.OrdinalIgnoreCase) >= 0)
+                        return devPayload;
+                    if (url.IndexOf("/v1.2.0/update.sb", StringComparison.OrdinalIgnoreCase) >= 0)
+                        return stablePayload;
+                    return "";
+                };
+
+                sut.CPH.Args.Clear();
+                sut.CPH.Args["isBroadcaster"] = true;
+                sut.CheckUpdateManual();
+                AssertTrue(sut.CPH.SentMessages.Count > 0, "Expected dev update message");
+                AssertTrue(sut.CPH.SentMessages[0].Contains("2.0.0-dev"), "Message must contain 2.0.0-dev");
+                AssertTrue(sut.CPH.SentMessages[0].Contains("a1b2c3d"), "Message must contain short SHA a1b2c3d");
+                AssertTrue(!sut.CPH.SentMessages[0].Contains("vdev-"), "Message must NOT contain malformed vdev- prefix");
+
+                // Dev channel download -> flat plugins/sbot_giveaway/updates/dev-a1b2c3d/update.sb
+                sut.CPH.SentMessages.Clear();
+                sut.CPH.Args.Clear();
+                sut.CPH.Args["isBroadcaster"] = true;
+                sut.DownloadUpdate();
+                string devFile = Path.Combine(sut.TestGetUpdateVersionDirectory("dev-a1b2c3d"), "update.sb");
+                AssertTrue(File.Exists(devFile), "Dev update.sb must be saved under flat updates/dev-a1b2c3d/");
+                AssertTrue(!devFile.Contains("version"), "Flat update path must not contain version/ subfolder");
+
+                // Explicit stable rollback from -dev -> flat plugins/sbot_giveaway/updates/1.2.0/update.sb
+                sut.CPH.SentMessages.Clear();
+                sut.CPH.Args.Clear();
+                sut.CPH.Args["isBroadcaster"] = true;
+                sut.CPH.Args["rawInput"] = "stable";
+                sut.DownloadUpdate();
+                string rollbackFile = Path.Combine(sut.TestGetUpdateVersionDirectory("1.2.0"), "update.sb");
+                AssertTrue(File.Exists(rollbackFile), "Stable rollback update.sb must be saved under flat updates/1.2.0/");
+                AssertTrue(sut.CPH.SentMessages.Count > 0 && sut.CPH.SentMessages[0].Contains("1.2.0") && sut.CPH.SentMessages[0].Contains("update.sb"), "Rollback success chat message expected");
+            });
+
+            // 21. GUI XAML well-formedness, StaticResource coverage, and FindName <-> x:Name parity
+            RunTest("Gui_Xaml_WellFormed_StaticResources_And_FindNameParity", () =>
+            {
+                var sut = CreateSut(tempDir, "de");
+                string xaml = sut.TestBuildSettingsXaml();
+                System.Xml.Linq.XDocument doc = System.Xml.Linq.XDocument.Parse(xaml);
+                AssertTrue(doc.Root != null, "XAML root element must parse cleanly");
+
+                var definedKeys = new HashSet<string>(StringComparer.Ordinal);
+                foreach (System.Text.RegularExpressions.Match km in System.Text.RegularExpressions.Regex.Matches(xaml, "x:Key=\"([^\"]+)\""))
+                    definedKeys.Add(km.Groups[1].Value);
+                foreach (System.Text.RegularExpressions.Match sm in System.Text.RegularExpressions.Regex.Matches(xaml, "\\{StaticResource\\s+([^\\}\\s,]+)\\}"))
+                    AssertTrue(definedKeys.Contains(sm.Groups[1].Value), "Missing StaticResource key in XAML: " + sm.Groups[1].Value);
+
+                var xNames = new HashSet<string>(StringComparer.Ordinal);
+                foreach (System.Text.RegularExpressions.Match xm in System.Text.RegularExpressions.Regex.Matches(xaml, "x:Name=\"([^\"]+)\""))
+                    xNames.Add(xm.Groups[1].Value);
+
+                string[] requiredControls = new[]
+                {
+                    "NavBtn0", "NavBtn1", "NavBtn2", "NavBtn3", "NavBtn4", "NavBtn5",
+                    "TabPanel0", "TabPanel1", "TabPanel2", "TabPanel3", "TabPanel4", "TabPanel5",
+                    "TxtDefaultPrize", "RbCurrNone", "RbCurrUserVar", "RbCurrSe", "PwdSeJwt", "CmbLang",
+                    "TxtExcludedGroups", "ChkRequireFollower", "ChkRequireClaim", "TxtReminderSeconds",
+                    "BdUpdBanner", "RbChanStable", "RbChanDev", "BtnRollback", "PnlChangelogList",
+                    "ChkDebug", "BtnSave", "BtnCancel"
+                };
+                foreach (string req in requiredControls)
+                    AssertTrue(xNames.Contains(req), "Missing required x:Name control in XAML: " + req);
+
+                string repoMainCs = Path.Combine(Directory.GetCurrentDirectory(), "main.cs");
+                if (!File.Exists(repoMainCs))
+                {
+                    DirectoryInfo dir = new DirectoryInfo(AppContext.BaseDirectory);
+                    while (dir != null && !File.Exists(Path.Combine(dir.FullName, "main.cs")))
+                        dir = dir.Parent;
+                    if (dir != null) repoMainCs = Path.Combine(dir.FullName, "main.cs");
+                }
+                AssertTrue(File.Exists(repoMainCs), "main.cs must be locatable from test runner: " + repoMainCs);
+                string mainSrc = File.ReadAllText(repoMainCs);
+                AssertTrue(!mainSrc.Contains("using System.Windows.Shapes;"), "main.cs must NOT contain 'using System.Windows.Shapes;'");
+                foreach (System.Text.RegularExpressions.Match fm in System.Text.RegularExpressions.Regex.Matches(mainSrc, "FindName\\(\"([^\"]+)\"\\)"))
+                    AssertTrue(xNames.Contains(fm.Groups[1].Value), "FindName target missing from XAML x:Name: " + fm.Groups[1].Value);
             });
         }
         finally

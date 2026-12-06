@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """
 Builds and verifies the dual Streamer.bot export packages for sbot_giveaway:
-  - import.sb : Full Initial Setup (Core Action, Settings - Config, Settings - Language,
+  - import.sb : Full Initial Setup (Core Action, Settings - Open GUI,
                 Viewer Commands, Mod/Control Commands, Tick Timer, Broadcaster-only Update Commands)
-  - update.sb : Safe Core-Update (ONLY Core Action with identical GUIDs; preserves user Settings & Triggers)
+  - update.sb : Safe Core-Update (ONLY Core Action with identical GUIDs; preserves user settings.json & Triggers)
 
 Usage:
-  python3 scripts/build_exports.py           # Generate import.sb and update.sb
-  python3 scripts/build_exports.py --verify  # Verify import.sb, update.sb, main.cs, and README.md sync & integrity
+  python3 scripts/build_exports.py           # Generate import.sb, update.sb, and sync README.md
+  python3 scripts/build_exports.py --verify  # Verify import.sb, update.sb, main.cs, XAML, and README.md sync & integrity
 """
 
 import argparse
@@ -18,6 +18,7 @@ import os
 import re
 import sys
 import uuid
+import xml.etree.ElementTree as ET
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MAIN_CS_PATH = os.path.join(REPO_ROOT, "main.cs")
@@ -35,8 +36,7 @@ def stable_guid(name: str) -> str:
 # Fixed deterministic GUIDs (MUST remain stable across releases to prevent duplicates on re-import!)
 CORE_ACTION_ID = stable_guid("action:core_engine")
 CORE_CSHARP_SUBACTION_ID = stable_guid("subaction:core_csharp")
-SETTINGS_CONFIG_ACTION_ID = stable_guid("action:settings_config")
-SETTINGS_LANGUAGE_ACTION_ID = stable_guid("action:settings_language")
+SETTINGS_OPEN_GUI_ACTION_ID = stable_guid("action:settings_open_gui")
 INIT_ACTION_ID = stable_guid("action:init")
 UPDATE_CHECK_ACTION_ID = stable_guid("action:update_check")
 UPDATE_DOWNLOAD_ACTION_ID = stable_guid("action:update_download")
@@ -56,6 +56,10 @@ PORTABLE_REFERENCES = [
     r"C:\Windows\Microsoft.NET\Framework64\v4.0.30319\System.dll",
     r"C:\Windows\Microsoft.NET\Framework64\v4.0.30319\System.Core.dll",
     r".\Newtonsoft.Json.dll",
+    r"C:\Windows\Microsoft.NET\Framework64\v4.0.30319\WPF\PresentationFramework.dll",
+    r"C:\Windows\Microsoft.NET\Framework64\v4.0.30319\WPF\PresentationCore.dll",
+    r"C:\Windows\Microsoft.NET\Framework64\v4.0.30319\WPF\WindowsBase.dll",
+    r"C:\Windows\Microsoft.NET\Framework64\v4.0.30319\System.Xaml.dll",
 ]
 
 FORBIDDEN_SECRET_PATTERNS = [
@@ -246,246 +250,28 @@ def build_core_action(bytecode_b64: str):
     )
 
 
-def build_settings_config_action():
-    def build_group(key, title, color, idx, items):
-        gid = stable_guid(f"cfg_group:{key}")
-        subs = []
-        for i, (var_name, val) in enumerate(items):
-            subs.append(make_set_arg(var_name, val, stable_guid(f"cfg:{var_name}"), i, parent_id=gid))
-        return make_group(title, color, gid, idx, subs)
-
-    groups = [
-        build_group(
-            "general",
-            "1. General & Timing",
-            "#00FFFF",
-            1,
-            [
-                ("giveawayDefaultPrize", "Mystery Prize"),
-                ("giveawayDefaultDurationMin", "5"),
-                ("giveawayAutoDrawOnClose", "true"),
-                ("giveawayDrawDurationMs", "6500"),
-                ("giveawayOverlayAutoShow", "true"),
-                ("giveawayOverlayAutoHideSec", "30"),
-                ("giveawayJoinCommand", "!join"),
-                ("giveawayWinnerActionName", ""),
-                ("giveawayTickTimerId", TICK_TIMER_ID),
-            ],
-        ),
-        build_group(
-            "tickets",
-            "2. Tickets & Role Multipliers",
-            "#FFD700",
-            2,
-            [
-                ("giveawayTicketCost", "100"),
-                ("giveawayMinTicketsPerUser", "1"),
-                ("giveawayMaxTicketsPerUser", "10"),
-                ("giveawayAllowTopUp", "true"),
-                ("giveawaySubMultiplier", "2.0"),
-                ("giveawayVipMultiplier", "1.5"),
-                ("giveawayFollowerMultiplier", "1.0"),
-                ("giveawayMultiplierMode", "highest"),
-            ],
-        ),
-        build_group(
-            "currency",
-            "3. Currency System (none / uservar / streamelements)",
-            "#80FF00",
-            3,
-            [
-                ("giveawayCurrencySystem", "uservar"),
-                ("giveawayCurrencyVarName", "points"),
-                ("giveawayCurrencyLabel", "Rubine"),
-                ("giveawayStreamElementsChannelId", ""),
-                ("giveawayRefundOnCancel", "true"),
-            ],
-        ),
-        build_group(
-            "eligibility",
-            "4. Eligibility & Exclusions",
-            "#FF9900",
-            4,
-            [
-                ("giveawayExcludedGroups", "Bots"),
-                ("giveawayExcludedUsers", ""),
-                ("giveawayExcludeBroadcaster", "true"),
-                ("giveawayRequireFollower", "false"),
-                ("giveawayMinFollowDays", "0"),
-                ("giveawayMinFollowMinutes", "0"),
-                ("giveawayRequireSubscriber", "false"),
-                ("giveawayRequireVip", "false"),
-                ("giveawayRankSystemName", ""),
-                ("giveawayRequiredRank", ""),
-            ],
-        ),
-        build_group(
-            "claim",
-            "5. Winner Claim & Reminders",
-            "#FF66CC",
-            5,
-            [
-                ("giveawayRequireClaim", "true"),
-                ("giveawayClaimCommand", "!claim"),
-                ("giveawayClaimTimeoutSec", "60"),
-                ("giveawayAutoRerollOnClaimTimeout", "false"),
-                ("giveawayAnnounceEntries", "true"),
-                ("giveawayReminderSeconds", "60,10"),
-            ],
-        ),
-        build_group(
-            "updater",
-            "6. GitHub Update Checker",
-            "#66CCFF",
-            6,
-            [
-                ("giveawayCheckForUpdates", "true"),
-                ("giveawayUpdateNotifyChat", "true"),
-            ],
-        ),
-    ]
-
-    sub_actions = [
-        make_comment(
-            "Configure Giveaway settings below. For StreamElements JWT, NEVER paste tokens here — place JWT in <Streamer.bot>\\plugins\\sbot_giveaway\\data\\streamelements_jwt.txt (or env var SBOT_GIVEAWAY_SE_JWT).",
-            "#80FF00",
-            stable_guid("cfg:header_comment"),
-            0,
-        )
-    ] + groups
-
+def build_settings_open_gui_action():
     return make_action(
-        action_id=SETTINGS_CONFIG_ACTION_ID,
-        name="Settings - Config",
+        action_id=SETTINGS_OPEN_GUI_ACTION_ID,
+        name="[Giveaway] Settings - Open GUI",
         group="[Giveaway] 00 - Core & Settings",
-        sub_actions=sub_actions,
-    )
-
-
-def build_settings_language_action():
-    custom_root_id = stable_guid("lang:custom_root")
-
-    def build_subgroup(key, title, color, idx, items):
-        sg_id = stable_guid(f"lang_sub:{key}")
-        subs = []
-        for i, (k, v) in enumerate(items):
-            subs.append(make_set_arg(k, v, stable_guid(f"lang_key:{k}"), i, parent_id=sg_id))
-        return make_group(title, color, sg_id, idx, subs, parent_id=custom_root_id)
-
-    subgroups = [
-        build_subgroup(
-            "lifecycle",
-            "1. Giveaway Lifecycle & Status",
-            "#80FF00",
-            0,
-            [
-                ("langMsgOpened", "🎁 Giveaway gestartet: %prize%! Tippe %command% [Anzahl] (Preis: %cost% %currency%/Ticket, max. %maxTickets% Tickets | Laufzeit: %duration%)!"),
-                ("langMsgOpenedFree", "🎁 Kostenloses Giveaway gestartet: %prize%! Tippe %command% [Anzahl] (max. %maxTickets% Tickets | Laufzeit: %duration%)!"),
-                ("langMsgAlreadyOpen", "⚠️ Es läuft bereits ein Giveaway (%prize%)!"),
-                ("langMsgNotOpen", "ℹ️ Aktuell ist kein Giveaway für Teilnahmen geöffnet."),
-                ("langMsgNotActive", "ℹ️ Aktuell ist kein Giveaway aktiv."),
-                ("langMsgClosed", "🔒 Giveaway '%prize%' geschlossen! Teilnehmer: %participants% | Tickets: %tickets%."),
-                ("langMsgStatusOpen", "🎁 Giveaway '%prize%' läuft! Teilnehmer: %participants% | Tickets: %tickets% | Restzeit: %time% | Mitmachen: %command%"),
-                ("langMsgStatusClosed", "🔒 Giveaway '%prize%' ist geschlossen (%participants% Teilnehmer, %tickets% Tickets) – bereit zur Ziehung (!giveaway draw)."),
-                ("langMsgStatusPendingClaim", "⏳ Giveaway '%prize%' wartet auf %user%! Tippe %claimCommand% (noch %seconds%s)."),
-                ("langMsgStatusClaimed", "🏆 Giveaway '%prize%' wurde von %user% gewonnen und bestätigt!"),
-                ("langMsgCancelled", "🚫 Giveaway '%prize%' wurde abgebrochen (Erstattungen: %refunded%)."),
-                ("langMsgReset", "🧹 Giveaway wurde zurückgesetzt."),
-                ("langMsgReminder", "⏰ Nur noch %time% für das Giveaway '%prize%'! Jetzt noch mit %command% teilnehmen!"),
-                ("langMsgUserExcludedAdmin", "🚫 %target% wurde für Giveaways ausgeschlossen."),
-                ("langMsgUserUnexcludedAdmin", "✅ Ausschluss für %target% wurde aufgehoben."),
-            ],
-        ),
-        build_subgroup(
-            "entries",
-            "2. Entry, Tickets & Currency",
-            "#FFD700",
-            1,
-            [
-                ("langMsgJoined", "🎟️ %user% hat %added% Ticket(s) gekauft (-%cost% %currency%)! Gesamt: %tickets% Tickets (%multiplier%, Chance: %chance%%)."),
-                ("langMsgJoinedFree", "🎟️ %user% nimmt mit %tickets% Ticket(s) teil (%multiplier%, Chance: %chance%%)!"),
-                ("langMsgInvalidTicketCount", "❌ %user%, bitte gib eine gültige Ticket-Anzahl zwischen %min% und %max% an."),
-                ("langMsgAlreadyEntered", "ℹ️ %user%, du nimmst bereits mit %tickets% Ticket(s) teil."),
-                ("langMsgMaxTicketsReached", "⚠️ %user%, maximal %maxTickets% Ticket(s) pro Person erlaubt."),
-                ("langMsgInsufficientCurrency", "❌ %user%, nicht genug %currency%! Benötigt: %cost%, Guthaben: %balance%."),
-                ("langMsgCurrencyError", "⚠️ %user%, Währungsprüfung fehlgeschlagen. Bitte später erneut versuchen."),
-                ("langMsgMyTickets", "🎟️ %user%: %tickets%/%maxTickets% Tickets (%multiplier%) | Gewinnchance: %chance%% (%totalParticipants% Teilnehmer)."),
-                ("langMsgNotEntered", "ℹ️ %user%, du bist noch nicht im Giveaway. Tippe %command% zum Mitmachen!"),
-            ],
-        ),
-        build_subgroup(
-            "eligibility",
-            "3. Eligibility & Exclusions",
-            "#FF9900",
-            2,
-            [
-                ("langMsgExcluded", "🚫 %user%, dein Account ist von diesem Giveaway ausgeschlossen."),
-                ("langMsgRequireFollower", "❌ %user%, für dieses Giveaway musst du dem Kanal folgen!"),
-                ("langMsgRequireFollowAge", "❌ %user%, du musst dem Kanal mindestens %required% folgen, um teilzunehmen!"),
-                ("langMsgFollowInfoMissing", "⚠️ %user%, Follow-Status konnte nicht geprüft werden (Streamer.bot-Setup prüfen)."),
-                ("langMsgRequireSub", "❌ %user%, dieses Giveaway ist nur für Subscriber!"),
-                ("langMsgRequireVip", "❌ %user%, dieses Giveaway ist nur für VIPs!"),
-                ("langMsgRequireRank", "❌ %user%, du benötigst mindestens den Rang \"%required%\" im System %system% (aktuell: %rank%, noch %needed% Punkte fehlen)!"),
-                ("langMsgRankCheckEligible", "✅ %user%, dein %system%-Rang ist \"%rank%\" (%points% Punkte) – du bist für das Giveaway berechtigt!"),
-                ("langMsgRankCheckNotEligible", "⏳ %user%, dein %system%-Rang ist \"%rank%\" (%points%/%requiredPoints% Punkte) – dir fehlen noch %needed% Punkte für \"%required%\"!"),
-                ("langMsgRankCheckDisabled", "ℹ️ %user%, aktuell ist kein Rang-System für das Giveaway erforderlich."),
-                ("langMsgRankSystemNotFound", "⚠️ %user%, das Rang-System \"%system%\" wurde in Streamer.bot nicht gefunden."),
-            ],
-        ),
-        build_subgroup(
-            "drawing",
-            "4. Drawing, Claim & Reroll",
-            "#FF66CC",
-            3,
-            [
-                ("langMsgNoParticipants", "ℹ️ Keine Teilnehmer im Giveaway '%prize%' – Ziehung nicht möglich."),
-                ("langMsgNoEligibleReroll", "ℹ️ Keine weiteren Teilnehmer für einen Reroll in '%prize%' übrig."),
-                ("langMsgDrawing", "🎲 Ziehung für '%prize%' läuft... Viel Glück!"),
-                ("langMsgWinnerClaim", "🎉 Gewinner für '%prize%': %user% (%tickets% Tickets, %chance%% Chance)! Tippe %claimCommand% innerhalb von %seconds%s zum Bestätigen!"),
-                ("langMsgWinnerInstant", "🏆 Herzlichen Glückwunsch %user%! Du gewinnst '%prize%' (%tickets% Tickets, %chance%% Chance)!"),
-                ("langMsgClaimed", "✅ %user% hat den Gewinn '%prize%' erfolgreich bestätigt! Herzlichen Glückwunsch!"),
-                ("langMsgClaimTimeout", "⌛ %user% hat '%prize%' nicht rechtzeitig bestätigt! Nutze !giveaway reroll für einen neuen Gewinner."),
-                ("langMsgClaimTimeoutReroll", "⌛ %user% hat '%prize%' nicht rechtzeitig bestätigt! Starte automatischen Reroll..."),
-            ],
-        ),
-        build_subgroup(
-            "updater",
-            "5. Update System & Permissions",
-            "#66CCFF",
-            4,
-            [
-                ("langMsgPermissionDenied", "❌ %user%, du hast keine Berechtigung für diesen Befehl! (Nur Moderatoren/Broadcaster)"),
-                ("langMsgUpdateAvailable", "🔔 Giveaway-Update verfügbar! Aktuell: v%currentVersion% → Neu: v%latestVersion% | %url%"),
-                ("langMsgUpdateUpToDate", "✅ Giveaway ist auf dem neuesten Stand (v%currentVersion%)."),
-                ("langMsgUpdateCheckFailed", "⚠️ Update-Prüfung fehlgeschlagen (aktuell: v%currentVersion%). Details im Streamer.bot-Log."),
-                ("langMsgUpdateDenied", "❌ %user%, nur der Broadcaster darf den Update-Check ausführen!"),
-                ("langMsgUpdateDownloadSuccess", "📦 Update v%latestVersion% gespeichert (%filePath%) & in die Zwischenablage kopiert! In Streamer.bot: Import → Strg+V → Import."),
-                ("langMsgUpdateDownloadFileOnly", "📦 Update v%latestVersion% gespeichert unter: %filePath% (Inhalt kopieren → Streamer.bot → Import)."),
-                ("langMsgUpdateDownloadFailed", "❌ Download von Update v%latestVersion% fehlgeschlagen. Details im Streamer.bot-Log."),
-                ("langMsgUpdateDownloadDenied", "❌ %user%, nur der Broadcaster darf das Update herunterladen!"),
-            ],
-        ),
-    ]
-
-    return make_action(
-        action_id=SETTINGS_LANGUAGE_ACTION_ID,
-        name="Settings - Language",
-        group="[Giveaway] 00 - Core & Settings",
+        triggers=[
+            {
+                "variables": {},
+                "id": stable_guid("trig:settings_open_gui_test"),
+                "type": 702,
+                "enabled": True,
+                "exclusions": [],
+            }
+        ],
         sub_actions=[
             make_comment(
-                "Available Built-in Languages: custom, de (German), en (English), es (Spanish), fr (French), pt-br (Portuguese), tr (Turkish), nl (Dutch), pl (Polish)",
+                "Right-click the Test Trigger above -> 'Test Trigger' to open the native Dark-Mode Settings GUI (settings.json + 10 backups + 8 languages + Dual-Channel Updater + Changelog).",
                 "#80FF00",
-                stable_guid("lang:comment"),
+                stable_guid("sub:gui_comment"),
                 0,
             ),
-            make_set_arg("giveawayLanguage", "de", stable_guid("lang:arg"), 1),
-            make_group(
-                "Custom Language: Only applies when %giveawayLanguage% is set to 'custom'",
-                "#00FFFF",
-                custom_root_id,
-                2,
-                subgroups,
-            ),
+            make_exec_method("OpenSettingsGui", stable_guid("sub:gui_exec"), 1),
         ],
     )
 
@@ -529,16 +315,13 @@ def build_export_objects(main_cs_bytes: bytes, version: str):
 
     actions = [
         core_action,
-        build_settings_config_action(),
-        build_settings_language_action(),
+        build_settings_open_gui_action(),
         make_action(
             action_id=INIT_ACTION_ID,
             name="[INIT] Initialize Giveaway",
             group="[Giveaway] 00 - Core & Settings",
             sub_actions=[
-                make_run_action(SETTINGS_CONFIG_ACTION_ID, stable_guid("sub:init_cfg"), 0),
-                make_run_action(SETTINGS_LANGUAGE_ACTION_ID, stable_guid("sub:init_lang"), 1),
-                make_exec_method("InitGiveaway", stable_guid("sub:init_exec"), 2),
+                make_exec_method("InitGiveaway", stable_guid("sub:init_exec"), 0),
             ],
         ),
         make_action(
@@ -547,9 +330,7 @@ def build_export_objects(main_cs_bytes: bytes, version: str):
             group="[Giveaway] 00 - Core & Settings",
             triggers=[make_command_trigger(cmd_update_id, stable_guid("trig:update"))],
             sub_actions=[
-                make_run_action(SETTINGS_CONFIG_ACTION_ID, stable_guid("sub:upd_cfg"), 0),
-                make_run_action(SETTINGS_LANGUAGE_ACTION_ID, stable_guid("sub:upd_lang"), 1),
-                make_exec_method("CheckUpdateManual", stable_guid("sub:upd_exec"), 2),
+                make_exec_method("CheckUpdateManual", stable_guid("sub:upd_exec"), 0),
             ],
         ),
         make_action(
@@ -558,9 +339,7 @@ def build_export_objects(main_cs_bytes: bytes, version: str):
             group="[Giveaway] 00 - Core & Settings",
             triggers=[make_command_trigger(cmd_getupdate_id, stable_guid("trig:getupdate"))],
             sub_actions=[
-                make_run_action(SETTINGS_CONFIG_ACTION_ID, stable_guid("sub:dl_cfg"), 0),
-                make_run_action(SETTINGS_LANGUAGE_ACTION_ID, stable_guid("sub:dl_lang"), 1),
-                make_exec_method("DownloadUpdate", stable_guid("sub:dl_exec"), 2),
+                make_exec_method("DownloadUpdate", stable_guid("sub:dl_exec"), 0),
             ],
         ),
         make_action(
@@ -611,9 +390,7 @@ def build_export_objects(main_cs_bytes: bytes, version: str):
             group="[Giveaway] 02 - Mod & Control",
             triggers=[make_command_trigger(cmd_control_id, stable_guid("trig:control"))],
             sub_actions=[
-                make_run_action(SETTINGS_CONFIG_ACTION_ID, stable_guid("sub:ctrl_cfg"), 0),
-                make_run_action(SETTINGS_LANGUAGE_ACTION_ID, stable_guid("sub:ctrl_lang"), 1),
-                make_exec_method("HandleGiveawayCommand", stable_guid("sub:ctrl_exec"), 2),
+                make_exec_method("HandleGiveawayCommand", stable_guid("sub:ctrl_exec"), 0),
             ],
         ),
         make_action(
@@ -643,7 +420,7 @@ def build_export_objects(main_cs_bytes: bytes, version: str):
             "name": "sbot_giveaway (Full Setup)",
             "author": "NEoShadow02",
             "version": version,
-            "description": "Weighted Ticket Giveaway System for Streamer.bot (8 Languages, UserVar + StreamElements, Eligibility Filters, !claim & Zelda BotW Overlay Sync)",
+            "description": "Weighted Ticket Giveaway System for Streamer.bot (v2.0 WPF Dark-Mode Settings GUI, settings.json, 8 Languages, Dual-Channel Updater, UserVar + StreamElements & Zelda BotW Overlay Sync)",
             "autoRunAction": INIT_ACTION_ID,
             "minimumVersion": None,
         },
@@ -665,7 +442,7 @@ def build_export_objects(main_cs_bytes: bytes, version: str):
             "name": "sbot_giveaway (Safe Core Update)",
             "author": "NEoShadow02",
             "version": version,
-            "description": "Core Engine update only — preserves Settings - Config, Settings - Language, Commands and custom Triggers.",
+            "description": "Core Engine update only — preserves data\\settings.json, Commands, Timer and custom Triggers.",
             "autoRunAction": None,
             "minimumVersion": None,
         },
@@ -707,6 +484,32 @@ def scan_forbidden_secrets(text: str, label: str):
             raise AssertionError(f"Forbidden pattern '{pat}' found in {label}!")
 
 
+def verify_main_cs_xaml(main_cs_text: str):
+    assert not re.search(r"^\s*using\s+System\.Windows\.Shapes\s*;", main_cs_text, re.MULTILINE), (
+        "main.cs must NOT contain 'using System.Windows.Shapes;' (CS0104 Path collision)"
+    )
+    m_xaml = re.search(r'@"(<Window\b[\s\S]*?</Window>)"', main_cs_text)
+    assert m_xaml is not None, "Could not locate WPF <Window> XAML in main.cs"
+    xaml_text = m_xaml.group(1).replace('""', '"')
+    root = ET.fromstring(xaml_text)
+
+    x_ns = "{http://schemas.microsoft.com/winfx/2006/xaml}"
+    defined_keys = {e.attrib[f"{x_ns}Key"] for e in root.iter() if f"{x_ns}Key" in e.attrib}
+    defined_names = {e.attrib[f"{x_ns}Name"] for e in root.iter() if f"{x_ns}Name" in e.attrib}
+    refs = {
+        r
+        for e in root.iter()
+        for v in e.attrib.values()
+        for r in re.findall(r"\{StaticResource\s+([A-Za-z0-9_]+)\}", v)
+    }
+    missing_keys = sorted(refs - defined_keys)
+    assert not missing_keys, f"Undefined StaticResource(s) in XAML: {missing_keys}"
+
+    find_names = set(re.findall(r'\.FindName\(\s*"([^"]+)"\s*\)', main_cs_text))
+    missing_names = sorted(find_names - defined_names)
+    assert not missing_names, f"FindName() calls missing in XAML: {missing_names}"
+
+
 def verify_package(sb_path: str, expected_main_bytes: bytes, expected_version: str, is_update: bool):
     with open(sb_path, "r", encoding="ascii") as f:
         sb_text = f.read().strip()
@@ -719,9 +522,6 @@ def verify_package(sb_path: str, expected_main_bytes: bytes, expected_version: s
     assert obj.get("minimumVersion") == "1.0.0-alpha.1", f"{sb_path}: minimumVersion missing"
     assert obj["meta"]["version"] == expected_version, f"{sb_path}: meta.version mismatch"
 
-    raw_json_str = json.dumps(obj, ensure_ascii=False)
-    scan_forbidden_secrets(raw_json_str, os.path.basename(sb_path))
-
     actions = obj["data"]["actions"]
     commands = obj["data"]["commands"]
     timers = obj["data"]["timers"]
@@ -730,15 +530,32 @@ def verify_package(sb_path: str, expected_main_bytes: bytes, expected_version: s
         assert len(actions) == 1, "update.sb must contain ONLY the Core Engine action"
         assert len(commands) == 0 and len(timers) == 0, "update.sb must not contain commands or timers"
 
+    for a in actions:
+        assert isinstance(a.get("collapsedGroups"), list), f"{sb_path}: action '{a.get('name')}' missing collapsedGroups[]"
+
     core = [a for a in actions if a["id"] == CORE_ACTION_ID]
     assert len(core) == 1, f"{sb_path}: missing core action GUID {CORE_ACTION_ID}"
     cs_subs = [s for s in core[0]["subActions"] if s.get("type") == 99999]
     assert len(cs_subs) == 1 and cs_subs[0]["id"] == CORE_CSHARP_SUBACTION_ID, f"{sb_path}: core C# subaction GUID mismatch"
+    assert cs_subs[0].get("references") == PORTABLE_REFERENCES, f"{sb_path}: references must match all 8 Core+WPF DLLs"
 
     embedded_bytes = base64.b64decode(cs_subs[0]["byteCode"])
     assert embedded_bytes == expected_main_bytes, f"{sb_path}: byteCode does not match main.cs byte-for-byte!"
 
+    obj_meta_only = json.loads(json.dumps(obj, ensure_ascii=False))
+    for a in obj_meta_only["data"]["actions"]:
+        for s in a.get("subActions", []):
+            if s.get("type") == 99999:
+                s["byteCode"] = ""
+    scan_forbidden_secrets(json.dumps(obj_meta_only, ensure_ascii=False), os.path.basename(sb_path))
+
     if not is_update:
+        gui_actions = [a for a in actions if a["id"] == SETTINGS_OPEN_GUI_ACTION_ID]
+        assert len(gui_actions) == 1 and "Open GUI" in gui_actions[0].get("name", ""), "Missing Settings - Open GUI action"
+        assert any(t.get("type") == 702 and t.get("enabled") is True for t in gui_actions[0].get("triggers", [])), (
+            "Settings - Open GUI action must have an enabled Test Trigger (type 702)"
+        )
+
         action_ids = {a["id"] for a in actions}
         cmd_ids = {c["id"] for c in commands}
         timer_ids = {t["id"] for t in timers}
@@ -764,15 +581,32 @@ def verify_package(sb_path: str, expected_main_bytes: bytes, expected_version: s
     return sb_text
 
 
+def sync_readme_import_block(import_sb: str, version: str):
+    if not os.path.exists(README_PATH):
+        return
+    with open(README_PATH, "r", encoding="utf-8") as f:
+        readme = f.read()
+    pattern = re.compile(r"(<details>.*?```text\s*\n)(U0JBRR[^\s`]+)(\s*\n```.*?</details>)", re.DOTALL)
+    m = pattern.search(readme)
+    if not m:
+        return
+    updated = readme[:m.start(2)] + import_sb + readme[m.end(2):]
+    if updated != readme:
+        with open(README_PATH, "w", encoding="utf-8", newline="\n") as f:
+            f.write(updated)
+        print(f"[OK] Synced README.md inline import string (v{version}).")
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--verify", action="store_true", help="Verify import.sb, update.sb, main.cs, and README.md")
+    parser.add_argument("--verify", action="store_true", help="Verify import.sb, update.sb, main.cs, XAML, and README.md")
     args = parser.parse_args()
 
     with open(MAIN_CS_PATH, "rb") as f:
         main_cs_bytes = f.read()
     main_cs_text = main_cs_bytes.decode("utf-8")
     version = extract_script_version(main_cs_text)
+    verify_main_cs_xaml(main_cs_text)
 
     if args.verify:
         import_sb = verify_package(IMPORT_SB_PATH, main_cs_bytes, version, is_update=False)
@@ -785,7 +619,7 @@ def main():
             assert m is not None, "README.md missing <details> import.sb code block!"
             assert m.group(1).strip() == import_sb, "README.md inline import string is out of sync with import.sb!"
 
-        print(f"[OK] Verified import.sb, update.sb, main.cs, and README.md (v{version}).")
+        print(f"[OK] Verified import.sb, update.sb, main.cs, XAML, and README.md (v{version}).")
         return 0
 
     full_obj, update_obj = build_export_objects(main_cs_bytes, version)
@@ -796,6 +630,8 @@ def main():
         f.write(import_sb + "\n")
     with open(UPDATE_SB_PATH, "w", encoding="ascii", newline="\n") as f:
         f.write(update_sb + "\n")
+
+    sync_readme_import_block(import_sb, version)
 
     print(f"[OK] Generated import.sb ({len(import_sb)} chars) and update.sb ({len(update_sb)} chars) for v{version}.")
     return 0

@@ -6550,7 +6550,7 @@ public class CPHInline
                 <Grid.ColumnDefinitions><ColumnDefinition Width=""*""/> <ColumnDefinition Width=""10""/> <ColumnDefinition Width=""*""/></Grid.ColumnDefinitions>
                 <StackPanel Grid.Column=""0"">
                   <TextBlock Text=""Claim-Befehl"" Style=""{StaticResource FieldLabelStyle}""/>
-                  <TextBox x:Name=""TxtClaimCommand"" Style=""{StaticResource DarkTextBox}"" Height=""30""/>
+                  <ComboBox x:Name=""CmbClaimCommand"" Style=""{StaticResource DarkComboBox}"" Height=""30""/>
                 </StackPanel>
                 <StackPanel Grid.Column=""2"">
                   <TextBlock Text=""Claim-Timeout (Sek.)"" Style=""{StaticResource FieldLabelStyle}""/>
@@ -6875,73 +6875,83 @@ public class CPHInline
 </Window>";
     }
 
-    private List<string> LoadStreamerBotJoinCommands(string currentJoinCmd)
+    private static readonly string[] GiveawayInternalExcludedCommands = new string[]
+    {
+        "!giveaway",
+        "!giveawayupdate",
+        "!giveawaygetupdate",
+        "!tickets",
+        "!mychance",
+        "!giveawayrank"
+    };
+
+    protected virtual List<string> LoadStreamerBotCommands(
+        string currentCmd,
+        string defaultCmd,
+        string[] fallbackDefaults,
+        string[] extraExcludedTokens)
     {
         var giveawayCmds = new List<string>();
         var otherCmds = new List<string>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var excluded = new HashSet<string>(GiveawayInternalExcludedCommands, StringComparer.OrdinalIgnoreCase);
 
-        Action<string, bool> addToken = delegate(string raw, bool isGiveawayGroup)
+        if (extraExcludedTokens != null)
+        {
+            for (int i = 0; i < extraExcludedTokens.Length; i++)
+            {
+                string exTok = NormalizeCommandToken(extraExcludedTokens[i], "");
+                if (!string.IsNullOrEmpty(exTok))
+                    excluded.Add(exTok);
+            }
+        }
+
+        string cur = NormalizeCommandToken(currentCmd, defaultCmd);
+
+        Action<string, bool, bool> addToken = delegate(string raw, bool isGiveawayGroup, bool bypassExclusion)
         {
             string tok = NormalizeCommandToken(raw, "");
-            if (string.IsNullOrEmpty(tok) || !seen.Add(tok)) return;
+            if (string.IsNullOrEmpty(tok)) return;
+            if (!bypassExclusion && excluded.Contains(tok) && !string.Equals(tok, cur, StringComparison.OrdinalIgnoreCase))
+                return;
+            if (!seen.Add(tok)) return;
             if (isGiveawayGroup) giveawayCmds.Add(tok);
             else otherCmds.Add(tok);
         };
 
         try
         {
-            string baseDir = AppDomain.CurrentDomain.BaseDirectory ?? "";
-            string[] candidates = new string[]
+            var rawCommands = CPH.GetCommands();
+            if (rawCommands != null)
             {
-                Path.Combine(baseDir, "data", "commands.json"),
-                Path.Combine(baseDir, "settings", "commands.json")
-            };
-
-            string cmdFile = null;
-            for (int i = 0; i < candidates.Length; i++)
-            {
-                if (File.Exists(candidates[i]))
+                foreach (var cmd in rawCommands)
                 {
-                    cmdFile = candidates[i];
-                    break;
-                }
-            }
+                    if (cmd == null || !cmd.Enabled) continue;
+                    if (cmd.Commands == null || cmd.Commands.Count == 0) continue;
 
-            if (cmdFile != null)
-            {
-                string json = File.ReadAllText(cmdFile, Encoding.UTF8);
-                JObject root = JObject.Parse(json);
-                JArray commandsArr = root["commands"] as JArray;
-                if (commandsArr != null)
-                {
-                    for (int i = 0; i < commandsArr.Count; i++)
-                    {
-                        JObject cmdObj = commandsArr[i] as JObject;
-                        if (cmdObj == null) continue;
-                        if (cmdObj["enabled"] != null && !cmdObj["enabled"].Value<bool>()) continue;
-                        string rawCmd = cmdObj["command"] != null ? cmdObj["command"].ToString() : "";
-                        if (string.IsNullOrWhiteSpace(rawCmd)) continue;
-                        string grp = cmdObj["group"] != null ? cmdObj["group"].ToString() : "";
-                        bool isGiveaway = grp.IndexOf("Giveaway", StringComparison.OrdinalIgnoreCase) >= 0;
+                    string grp = cmd.Group ?? "";
+                    bool isGiveaway = grp.IndexOf("Giveaway", StringComparison.OrdinalIgnoreCase) >= 0;
 
-                        string[] parts = rawCmd.Replace("\r\n", "\n").Split(new char[] { '\n' }, StringSplitOptions.RemoveEmptyEntries);
-                        for (int p = 0; p < parts.Length; p++)
-                            addToken(parts[p], isGiveaway);
-                    }
+                    for (int i = 0; i < cmd.Commands.Count; i++)
+                        addToken(cmd.Commands[i], isGiveaway, false);
                 }
             }
         }
         catch (Exception ex)
         {
-            CPH.LogWarn($"{LogTag} Could not read Streamer.bot commands.json: {SanitizeLogText(ex.Message)}");
+            CPH.LogWarn($"{LogTag} Could not query Streamer.bot commands via CPH.GetCommands(): {SanitizeLogText(ex.Message)}");
         }
 
-        addToken("!join", true);
-        addToken("!enter", true);
-        string cur = NormalizeCommandToken(currentJoinCmd, "!join");
-        addToken(cur, true);
+        if (giveawayCmds.Count == 0 && fallbackDefaults != null)
+        {
+            for (int i = 0; i < fallbackDefaults.Length; i++)
+                addToken(fallbackDefaults[i], true, true);
+        }
 
+        addToken(cur, true, true);
+
+        giveawayCmds.Sort(StringComparer.OrdinalIgnoreCase);
+        otherCmds.Sort(StringComparer.OrdinalIgnoreCase);
         giveawayCmds.AddRange(otherCmds);
         return giveawayCmds;
     }
@@ -7041,7 +7051,7 @@ public class CPHInline
         var txtFolMult = (TextBox)win.FindName("TxtFolMult");
         var cmbMultMode = (ComboBox)win.FindName("CmbMultMode");
         var chkRequireClaim = (CheckBox)win.FindName("ChkRequireClaim");
-        var txtClaimCommand = (TextBox)win.FindName("TxtClaimCommand");
+        var cmbClaimCommand = (ComboBox)win.FindName("CmbClaimCommand");
         var txtClaimTimeoutSec = (TextBox)win.FindName("TxtClaimTimeoutSec");
         var chkAutoReroll = (CheckBox)win.FindName("ChkAutoReroll");
 
@@ -7369,14 +7379,23 @@ public class CPHInline
             txtDefaultPrize.Text = s.DefaultPrize ?? "Mystery Prize";
             txtDefaultDurationMin.Text = s.DefaultDurationMin.ToString(CultureInfo.InvariantCulture);
             txtDrawDurationMs.Text = s.DrawDurationMs.ToString(CultureInfo.InvariantCulture);
-            string joinCmdVal = NormalizeCommandToken(s.JoinCommand, "!join");
-            cmbJoinCommand.Items.Clear();
-            List<string> availableJoinCmds = LoadStreamerBotJoinCommands(joinCmdVal);
-            for (int jc = 0; jc < availableJoinCmds.Count; jc++)
-                cmbJoinCommand.Items.Add(availableJoinCmds[jc]);
-            cmbJoinCommand.SelectedItem = joinCmdVal;
-            if (cmbJoinCommand.SelectedIndex < 0 && cmbJoinCommand.Items.Count > 0)
-                cmbJoinCommand.SelectedIndex = 0;
+            Action<ComboBox, string, string, string[], string[]> bindCommandCombo = delegate(ComboBox cmb, string currentVal, string defaultVal, string[] fallbacks, string[] extraExcluded)
+            {
+                string normVal = NormalizeCommandToken(currentVal, defaultVal);
+                cmb.Items.Clear();
+                List<string> available = LoadStreamerBotCommands(normVal, defaultVal, fallbacks, extraExcluded);
+                int matchIdx = -1;
+                for (int ci = 0; ci < available.Count; ci++)
+                {
+                    cmb.Items.Add(available[ci]);
+                    if (matchIdx < 0 && string.Equals(available[ci], normVal, StringComparison.OrdinalIgnoreCase))
+                        matchIdx = ci;
+                }
+                if (matchIdx >= 0) cmb.SelectedIndex = matchIdx;
+                else if (cmb.Items.Count > 0) cmb.SelectedIndex = 0;
+            };
+
+            bindCommandCombo(cmbJoinCommand, s.JoinCommand, "!join", new string[] { "!join", "!enter" }, new string[] { "!claim" });
             txtOverlayAutoHideSec.Text = s.OverlayAutoHideSec.ToString(CultureInfo.InvariantCulture);
             txtReminderSeconds.Text = s.ReminderSeconds ?? "60,10";
             txtWinnerActionName.Text = s.WinnerActionName ?? "";
@@ -7394,7 +7413,7 @@ public class CPHInline
             txtFolMult.Text = s.FollowerMultiplier.ToString("0.##", CultureInfo.InvariantCulture);
             SelectComboByTag(cmbMultMode, NormalizeMultiplierMode(s.MultiplierMode));
             chkRequireClaim.IsChecked = s.RequireClaim;
-            txtClaimCommand.Text = s.ClaimCommand ?? "!claim";
+            bindCommandCombo(cmbClaimCommand, s.ClaimCommand, "!claim", new string[] { "!claim" }, new string[] { "!join", "!enter" });
             txtClaimTimeoutSec.Text = s.ClaimTimeoutSec.ToString(CultureInfo.InvariantCulture);
             chkAutoReroll.IsChecked = s.AutoRerollOnClaimTimeout;
 
@@ -7507,7 +7526,8 @@ public class CPHInline
             string samplePrize = string.IsNullOrWhiteSpace(txtDefaultPrize.Text) ? "Mystery Prize" : txtDefaultPrize.Text.Trim();
             string sampleCmd = cmbJoinCommand.SelectedItem != null ? cmbJoinCommand.SelectedItem.ToString().Trim() : "!join";
             if (string.IsNullOrWhiteSpace(sampleCmd)) sampleCmd = "!join";
-            string sampleClaim = string.IsNullOrWhiteSpace(txtClaimCommand.Text) ? "!claim" : txtClaimCommand.Text.Trim();
+            string sampleClaim = cmbClaimCommand.SelectedItem != null ? cmbClaimCommand.SelectedItem.ToString().Trim() : "!claim";
+            if (string.IsNullOrWhiteSpace(sampleClaim)) sampleClaim = "!claim";
             string sampleCurr = string.IsNullOrWhiteSpace(txtCurrencyLabel.Text) ? "Rubine" : txtCurrencyLabel.Text.Trim();
             string preview = txt
                 .Replace("%user%", "Link")
@@ -7560,6 +7580,8 @@ public class CPHInline
         };
 
         listMsgs.SelectionChanged += delegate { loadSelectedMsgKey(); };
+        cmbJoinCommand.SelectionChanged += delegate { refreshMsgPreview(); };
+        cmbClaimCommand.SelectionChanged += delegate { refreshMsgPreview(); };
         cmbLang.SelectionChanged += delegate
         {
             if (cmbLang.SelectedItem != null)
@@ -8108,7 +8130,7 @@ public class CPHInline
             working.FollowerMultiplier = folM;
             working.MultiplierMode = GetSelectedComboTag(cmbMultMode, "highest");
             working.RequireClaim = chkRequireClaim.IsChecked == true;
-            working.ClaimCommand = txtClaimCommand.Text;
+            working.ClaimCommand = cmbClaimCommand.SelectedItem != null ? cmbClaimCommand.SelectedItem.ToString() : "!claim";
             working.ClaimTimeoutSec = claimSec;
             working.AutoRerollOnClaimTimeout = chkAutoReroll.IsChecked == true;
 

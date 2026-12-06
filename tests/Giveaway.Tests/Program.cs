@@ -23,6 +23,19 @@ public class MockTwitchUserInfo
     public bool IsVip { get; set; }
 }
 
+public class MockCommandData
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public string Name { get; set; } = "";
+    public bool Enabled { get; set; } = true;
+    public string Group { get; set; } = "";
+    public int Mode { get; set; } = 0;
+    public List<string> Commands { get; set; } = new List<string>();
+    public string RegexCommand { get; set; } = "";
+    public bool CaseSensitive { get; set; } = false;
+    public List<string> Sources { get; set; } = new List<string>();
+}
+
 public class MockCph
 {
     public Dictionary<string, object> Args = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
@@ -34,6 +47,14 @@ public class MockCph
     public Dictionary<string, MockTwitchUserInfo> TwitchUsersById = new Dictionary<string, MockTwitchUserInfo>(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string, MockTwitchUserInfo> TwitchUsersByLogin = new Dictionary<string, MockTwitchUserInfo>(StringComparer.OrdinalIgnoreCase);
     public MockTwitchUserInfo Broadcaster = new MockTwitchUserInfo { UserId = "999000", UserLogin = "neoshadow02", UserName = "NEoShadow02" };
+    public List<MockCommandData> Commands = new List<MockCommandData>();
+    public bool ThrowOnGetCommands = false;
+
+    public List<MockCommandData> GetCommands()
+    {
+        if (ThrowOnGetCommands) throw new InvalidOperationException("Simulated GetCommands failure");
+        return Commands;
+    }
 
     public List<string> Logs = new List<string>();
     public List<string> SentMessages = new List<string>();
@@ -204,6 +225,8 @@ public class TestableCPHInline : CPHInline
     public string TestReadSecretFile(string fileName) => ReadSecretFile(fileName);
     public bool TestSaveSecretFile(string fileName, string val) => SaveSecretFile(fileName, val);
     public string TestBuildSettingsXaml() => BuildSettingsXaml();
+    public List<string> TestLoadStreamerBotCommands(string currentCmd, string defaultCmd, string[] fallbackDefaults, string[] extraExcludedTokens)
+        => LoadStreamerBotCommands(currentCmd, defaultCmd, fallbackDefaults, extraExcludedTokens);
     protected override string GetOptionalStreamElementsJwt()
         => !string.IsNullOrEmpty(MockStreamElementsJwt) ? MockStreamElementsJwt : base.GetOptionalStreamElementsJwt();
     protected override bool TryCopyToClipboard(string text)
@@ -1246,7 +1269,7 @@ public class Program
                 {
                     "NavBtn0", "NavBtn1", "NavBtn2", "NavBtn3", "NavBtn4", "NavBtn5",
                     "TabPanel0", "TabPanel1", "TabPanel2", "TabPanel3", "TabPanel4", "TabPanel5",
-                    "TxtDefaultPrize", "RbCurrNone", "RbCurrUserVar", "RbCurrSe", "PwdSeJwt", "CmbLang",
+                    "TxtDefaultPrize", "CmbJoinCommand", "CmbClaimCommand", "RbCurrNone", "RbCurrUserVar", "RbCurrSe", "PwdSeJwt", "CmbLang",
                     "TxtExcludedGroups", "ChkRequireFollower", "ChkRequireClaim", "TxtReminderSeconds",
                     "BdUpdBanner", "RbChanStable", "RbChanDev", "BtnRollback", "PnlChangelogList",
                     "ChkDebug", "BtnSave", "BtnCancel"
@@ -1267,6 +1290,55 @@ public class Program
                 AssertTrue(!mainSrc.Contains("using System.Windows.Shapes;"), "main.cs must NOT contain 'using System.Windows.Shapes;'");
                 foreach (System.Text.RegularExpressions.Match fm in System.Text.RegularExpressions.Regex.Matches(mainSrc, "FindName\\(\"([^\"]+)\"\\)"))
                     AssertTrue(xNames.Contains(fm.Groups[1].Value), "FindName target missing from XAML x:Name: " + fm.Groups[1].Value);
+            });
+
+            // 22. GUI command dropdown loading via CPH.GetCommands() with filtering, sorting & fallbacks
+            RunTest("Gui_GetCommands_Filtering_Sorting_And_Fallbacks", () =>
+            {
+                var sut = CreateSut(tempDir, "de");
+                sut.CPH.Commands = new List<MockCommandData>
+                {
+                    new MockCommandData { Name = "Join", Enabled = true, Group = "[Giveaway]", Commands = new List<string> { "!join", "!enter" } },
+                    new MockCommandData { Name = "Claim", Enabled = true, Group = "[Giveaway]", Commands = new List<string> { "!claim", "!abholen" } },
+                    new MockCommandData { Name = "Admin", Enabled = true, Group = "[Giveaway]", Commands = new List<string> { "!giveaway" } },
+                    new MockCommandData { Name = "Tickets", Enabled = true, Group = "[Giveaway]", Commands = new List<string> { "!tickets", "!mychance" } },
+                    new MockCommandData { Name = "Rank", Enabled = true, Group = "[Giveaway]", Commands = new List<string> { "!giveawayrank" } },
+                    new MockCommandData { Name = "Updater", Enabled = true, Group = "[Giveaway]", Commands = new List<string> { "!giveawayUpdate", "!giveawayGetUpdate" } },
+                    new MockCommandData { Name = "DisabledCmd", Enabled = false, Group = "[Giveaway]", Commands = new List<string> { "!disabled" } },
+                    new MockCommandData { Name = "RegexOnly", Enabled = true, Group = "[Giveaway]", Mode = 1, Commands = new List<string>(), RegexCommand = "^!win\\d+$" },
+                    new MockCommandData { Name = "OtherZ", Enabled = true, Group = "Allgemein", Commands = new List<string> { "!zcmd" } },
+                    new MockCommandData { Name = "OtherA", Enabled = true, Group = "Allgemein", Commands = new List<string> { "!acmd", "!JOIN" } }
+                };
+
+                // Join dropdown: [Giveaway] commands first (sorted), without !claim or internal giveaway commands; other groups sorted below
+                var joinList = sut.TestLoadStreamerBotCommands("!join", "!join", new[] { "!join", "!enter" }, new[] { "!claim" });
+                AssertTrue(joinList.Count == 5, "Expected 5 join commands, got " + joinList.Count + ": " + string.Join(", ", joinList));
+                AssertTrue(joinList[0] == "!abholen" && joinList[1] == "!enter" && joinList[2] == "!join", "Giveaway group commands must be sorted at top");
+                AssertTrue(joinList[3] == "!acmd" && joinList[4] == "!zcmd", "Other group commands must be sorted after Giveaway group");
+                AssertTrue(!joinList.Contains("!claim"), "Join list must exclude !claim");
+                AssertTrue(!joinList.Contains("!giveaway") && !joinList.Contains("!tickets") && !joinList.Contains("!giveawayUpdate"), "Join list must exclude internal giveaway commands");
+                AssertTrue(!joinList.Contains("!disabled"), "Join list must exclude disabled commands");
+
+                // Claim dropdown: excludes !join, !enter and internal commands
+                var claimList = sut.TestLoadStreamerBotCommands("!claim", "!claim", new[] { "!claim" }, new[] { "!join", "!enter" });
+                AssertTrue(claimList.Count == 4, "Expected 4 claim commands, got " + claimList.Count + ": " + string.Join(", ", claimList));
+                AssertTrue(claimList[0] == "!abholen" && claimList[1] == "!claim", "Claim Giveaway commands must be sorted at top");
+                AssertTrue(claimList[2] == "!acmd" && claimList[3] == "!zcmd", "Other commands must follow sorted");
+                AssertTrue(!claimList.Contains("!join") && !claimList.Contains("!enter"), "Claim list must exclude !join and !enter");
+
+                // Preserves currently saved custom command even if not in GetCommands()
+                var customList = sut.TestLoadStreamerBotCommands("!geiern", "!join", new[] { "!join", "!enter" }, new[] { "!claim" });
+                AssertTrue(customList.Contains("!geiern"), "Currently saved custom command must be preserved");
+
+                // Graceful fallback when CPH.GetCommands() returns null or throws
+                sut.CPH.Commands = null;
+                var nullList = sut.TestLoadStreamerBotCommands("!join", "!join", new[] { "!join", "!enter" }, new[] { "!claim" });
+                AssertTrue(nullList.Contains("!join") && nullList.Contains("!enter"), "Null GetCommands() must fall back to defaults");
+
+                sut.CPH.ThrowOnGetCommands = true;
+                var errList = sut.TestLoadStreamerBotCommands("!claim", "!claim", new[] { "!claim" }, new[] { "!join", "!enter" });
+                AssertTrue(errList.Count == 1 && errList[0] == "!claim", "Exception in GetCommands() must fall back safely to !claim");
+                sut.CPH.ThrowOnGetCommands = false;
             });
         }
         finally

@@ -86,6 +86,9 @@ public class MockCph
     public int SetGlobalVarCalls = 0;
     public Action<string, object> OnSetGlobalVar;
 
+    public void UnsetGlobalVar(string varName, bool persisted = true) { if (varName != null) Args.Remove(varName); }
+
+
     public void SetGlobalVar(string varName, object value, bool persisted = true)
     {
         SetGlobalVarCalls++;

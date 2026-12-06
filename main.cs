@@ -168,7 +168,7 @@ public class CPHInline
         RegexOptions.Compiled,
         RegexTimeout);
     private static readonly Regex StrictCommitShaRegex = new Regex(
-        @"^[0-9a-fA-F]{7,40}$",
+        @"^[0-9a-fA-F]{7,64}$",
         RegexOptions.Compiled,
         RegexTimeout);
     private static readonly Regex StrictUpdateFolderNameRegex = new Regex(
@@ -3910,7 +3910,7 @@ public class CPHInline
 
     private bool IsSafeCommitSha(string sha)
     {
-        return !string.IsNullOrEmpty(sha) && sha.Length <= 40 && StrictCommitShaRegex.IsMatch(sha);
+        return !string.IsNullOrEmpty(sha) && sha.Length <= 64 && StrictCommitShaRegex.IsMatch(sha);
     }
 
     private bool IsManualUpdateRateLimited()

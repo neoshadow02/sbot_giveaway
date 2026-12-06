@@ -1182,7 +1182,7 @@ public class Program
                 sut.MockFetchReleaseJson = (url, t) =>
                 {
                     if (url.IndexOf("/commits/dev", StringComparison.OrdinalIgnoreCase) >= 0)
-                        return "{\"sha\":\"a1b2c3d4e5f60718293a4b5c6d7e8f9012345678\",\"html_url\":\"https://github.com/neoshadow02/sbot_giveaway/commit/a1b2c3d\"}";
+                        return "{\"sha\":\"9333300304d8e03795c02640aab63f6ed05adc2d8594ed763ffd71c8b725e091\",\"html_url\":\"https://github.com/neoshadow02/sbot_giveaway/commit/9333300304d8e03795c02640aab63f6ed05adc2d8594ed763ffd71c8b725e091\"}";
                     if (url.IndexOf("/releases/latest", StringComparison.OrdinalIgnoreCase) >= 0)
                         return "{\"tag_name\":\"v1.2.0\",\"html_url\":\"https://github.com/neoshadow02/sbot_giveaway/releases/tag/v1.2.0\"}";
                     return "";
@@ -1201,16 +1201,16 @@ public class Program
                 sut.CheckUpdateManual();
                 AssertTrue(sut.CPH.SentMessages.Count > 0, "Expected dev update message");
                 AssertTrue(sut.CPH.SentMessages[0].Contains("2.0.0-dev"), "Message must contain 2.0.0-dev");
-                AssertTrue(sut.CPH.SentMessages[0].Contains("a1b2c3d"), "Message must contain short SHA a1b2c3d");
+                AssertTrue(sut.CPH.SentMessages[0].Contains("9333300"), "Message must contain short SHA 9333300");
                 AssertTrue(!sut.CPH.SentMessages[0].Contains("vdev-"), "Message must NOT contain malformed vdev- prefix");
 
-                // Dev channel download -> flat plugins/sbot_giveaway/updates/dev-a1b2c3d/update.sb
+                // Dev channel download -> flat plugins/sbot_giveaway/updates/dev-9333300/update.sb (SHA-256 repo support)
                 sut.CPH.SentMessages.Clear();
                 sut.CPH.Args.Clear();
                 sut.CPH.Args["isBroadcaster"] = true;
                 sut.DownloadUpdate();
-                string devFile = Path.Combine(sut.TestGetUpdateVersionDirectory("dev-a1b2c3d"), "update.sb");
-                AssertTrue(File.Exists(devFile), "Dev update.sb must be saved under flat updates/dev-a1b2c3d/");
+                string devFile = Path.Combine(sut.TestGetUpdateVersionDirectory("dev-9333300"), "update.sb");
+                AssertTrue(File.Exists(devFile), "Dev update.sb must be saved under flat updates/dev-9333300/");
                 AssertTrue(!devFile.Contains("version"), "Flat update path must not contain version/ subfolder");
 
                 // Explicit stable rollback from -dev -> flat plugins/sbot_giveaway/updates/1.2.0/update.sb

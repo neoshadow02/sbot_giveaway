@@ -119,19 +119,16 @@ Alle lokalen Dateien dieses Plugins liegen einheitlich unter `<Streamer.bot-Ordn
 | `!giveaway exclude @user` | Mod / Broadcaster | Schließt einen Account temporär/dauerhaft aus |
 | `!giveaway unexclude @user` | Mod / Broadcaster | Hebt den Ausschluss wieder auf |
 | `!giveaway show` / `hide` | Mod / Broadcaster | Blendet das Giveaway-Overlay manuell ein/aus (automatisches Ausblenden nach Schließen/Claim konfigurierbar über `giveawayOverlayAutoHideSec`, Standard `30`s, `0` = aus) |
-| `!giveawayUpdate [stable|dev]` | **Nur Broadcaster** | Manueller GitHub-Update-Check im gewählten Channel (15s Cooldown) |
-| `!giveawayGetUpdate [force] [full] [stable|dev]` | **Nur Broadcaster** | Lädt `update.sb` (oder mit `full` die volle `import.sb`, mit `stable` inkl. Rollback) & kopiert in Zwischenablage |
+| `!giveawayUpdate [stable\|dev]` | **Nur Broadcaster** | Manueller GitHub-Update-Check im gewählten Channel (15s Cooldown) |
+| `!giveawayGetUpdate [force] [full] [stable\|dev]` | **Nur Broadcaster** | Lädt `update.sb` (oder mit `full` die volle `import.sb`, mit `stable` inkl. Rollback) & kopiert in Zwischenablage |
 
 ---
 
 ## ⚙️ Wichtige Einrichtungshinweise
 
 ### 1. Follower- & Follow-Age-Kriterien aktivieren
-Wenn du `giveawayRequireFollower = true`, `giveawayMinFollowDays > 0` oder `giveawayMinFollowMinutes > 0` nutzt:
-1. Öffne in Streamer.bot die Action **`[Giveaway] Join / Buy Tickets`**.
-2. Füge **direkt über** `Execute C# Method: JoinGiveaway` die native Streamer.bot Sub-Action hinzu:
-   **`Twitch → Followers → Get Follow Age Info for Target`** mit **Source Type = `User`**.
-3. Speichere – ab sofort werden `%isFollowing%` und die Follow-Dauer zuverlässig geprüft (fehlt die Sub-Action bei aktiviertem Kriterium, blockiert das Skript sicher *fail-closed* und schreibt einen Hinweis ins Log).
+- Die native Streamer.bot Sub-Action **`Twitch → Followers → Get Follow Age Info for Target`** (`Source Type = User`) ist bereits **automatisch** direkt über `Execute C# Method: JoinGiveaway` in **`[Giveaway] Join / Buy Tickets`** eingetragen.
+- Du musst lediglich in der Settings-GUI (**Tab 2. Währung & Kriterien**) den Haken bei **„Nur für Kanal-Follower erlauben“** setzen (und optional `Min. Follow-Tage` / `Zusätzl. Follow-Minuten` festlegen) und speichern – kein manuelles Sub-Action-Setup mehr nötig!
 
 ### 2. StreamElements-Währung einrichten (Export-sicher!)
 Wenn du `giveawayCurrencySystem = "streamelements"` nutzt:
@@ -142,8 +139,8 @@ Wenn du `giveawayCurrencySystem = "streamelements"` nutzt:
 
 ### 3. Zelda Breath of the Wild Giveaway-Overlay (`sbot_overlay_zelda`)
 1. Aktiviere in Streamer.bot den WebSocket Server (`Servers/Clients → WebSocket Server → Auto Start`, Port `8080`).
-2. Aktualisiere `sbot_overlay_zelda` auf **v1.2.0+** und führe `!overlayDownload` aus.
-3. Füge in OBS eine neue Browser-Quelle hinzu: `<Streamer.bot>\plugins\sbot_overlay_zelda\data\overlays\giveaway.html` (empfohlen: `800×460`).
+2. Aktualisiere `sbot_overlay_zelda` auf **v2.0.0-dev+** und lade die Overlay-Dateien über die Settings-GUI herunter.
+3. Füge in OBS eine neue Browser-Quelle hinzu: `<Streamer.bot>\plugins\sbot_overlay_zelda\data\overlay\giveaway.html` (empfohlen: `800×460`).
 4. Zum Testen der Animation ohne echtes Giveaway kannst du `?demo=true` anhängen oder in `sbot_overlay_zelda` die Action `[Giveaway] Test Draw Animation` auslösen!
 
 ---
@@ -169,10 +166,10 @@ Dieses Projekt folgt dem **Dual-Package- & Dual-Channel-Standard** für Streamer
 
 | Befehl | Berechtigung | Beschreibung |
 | :--- | :--- | :--- |
-| `!giveawayUpdate [stable|dev]` | **Nur Broadcaster** *(oder Editor-Test)* | Prüft sofort gegen GitHub (`releases/latest` oder `commits/dev`, 15 Sekunden Cooldown) |
-| `!giveawayGetUpdate [dev|stable]` | **Nur Broadcaster** *(oder Editor-Test)* | Lädt `update.sb` nach `plugins\sbot_giveaway\updates\<version|dev-sha>\update.sb`, prüft die SBAE-Integrität & kopiert in die Zwischenablage |
+| `!giveawayUpdate [stable\|dev]` | **Nur Broadcaster** *(oder Editor-Test)* | Prüft sofort gegen GitHub (`releases/latest` oder `commits/dev`, 15 Sekunden Cooldown) |
+| `!giveawayGetUpdate [dev\|stable]` | **Nur Broadcaster** *(oder Editor-Test)* | Lädt `update.sb` nach `plugins\sbot_giveaway\updates\<version\|dev-sha>\update.sb`, prüft die SBAE-Integrität & kopiert in die Zwischenablage |
 | `!giveawayGetUpdate force` | **Nur Broadcaster** *(oder Editor-Test)* | Erzwingt den Download auch wenn bereits aktuell |
-| `!giveawayGetUpdate force full` | **Nur Broadcaster** *(oder Editor-Test)* | Lädt gezielt das komplette `import.sb` nach `plugins\sbot_giveaway\updates\<version|dev-sha>\import.sb` |
+| `!giveawayGetUpdate force full` | **Nur Broadcaster** *(oder Editor-Test)* | Lädt gezielt das komplette `import.sb` nach `plugins\sbot_giveaway\updates\<version\|dev-sha>\import.sb` |
 | `!giveawayGetUpdate stable` | **Nur Broadcaster** *(oder Editor-Test)* | **Rollback** von `-dev` zurück auf das neueste Stable-Release nach `plugins\sbot_giveaway\updates\<version>\update.sb` |
 
 ### 🔐 Privates GitHub-Repository: Token erforderlich!

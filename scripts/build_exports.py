@@ -240,8 +240,8 @@ def make_timer_trigger(timer_id: str, trig_id: str):
 def build_core_action(bytecode_b64: str):
     return make_action(
         action_id=CORE_ACTION_ID,
-        name="[CORE] Giveaway Engine",
-        group="[Giveaway] 00 - Core & Settings",
+        name="[Giveaway] - Core - Main Engine",
+        group="[sbot_giveaway] Giveaway - Core",
         sub_actions=[
             {
                 "name": "Giveaway Core Engine",
@@ -266,8 +266,8 @@ def build_core_action(bytecode_b64: str):
 def build_settings_open_gui_action():
     return make_action(
         action_id=SETTINGS_OPEN_GUI_ACTION_ID,
-        name="[Giveaway] Settings - Open GUI",
-        group="[Giveaway] 00 - Core & Settings",
+        name="[Giveaway] - Settings GUI - Open GUI",
+        group="[sbot_giveaway] Giveaway - Settings GUI",
         triggers=[
             {
                 "variables": {},
@@ -303,19 +303,19 @@ def build_export_objects(main_cs_bytes: bytes, version: str):
     cmd_getupdate_id = stable_guid("cmd:giveawayGetUpdate")
 
     commands = [
-        make_command(cmd_join_id, "!join\r\n!enter", "[Giveaway]"),
-        make_command(cmd_claim_id, "!claim", "[Giveaway]"),
-        make_command(cmd_tickets_id, "!tickets\r\n!mychance", "[Giveaway]"),
-        make_command(cmd_rank_id, "!giveawayrank", "[Giveaway]"),
-        make_command(cmd_control_id, "!giveaway", "[Giveaway]", sources=7),
-        make_command(cmd_update_id, "!giveawayUpdate", "[Giveaway]"),
-        make_command(cmd_getupdate_id, "!giveawayGetUpdate", "[Giveaway]"),
+        make_command(cmd_join_id, "!join\r\n!enter", "[sbot_giveaway] Giveaway"),
+        make_command(cmd_claim_id, "!claim", "[sbot_giveaway] Giveaway"),
+        make_command(cmd_tickets_id, "!tickets\r\n!mychance", "[sbot_giveaway] Giveaway"),
+        make_command(cmd_rank_id, "!giveawayrank", "[sbot_giveaway] Giveaway"),
+        make_command(cmd_control_id, "!giveaway", "[sbot_giveaway] Giveaway", sources=7),
+        make_command(cmd_update_id, "!giveawayUpdate", "[sbot_giveaway] Giveaway"),
+        make_command(cmd_getupdate_id, "!giveawayGetUpdate", "[sbot_giveaway] Giveaway"),
     ]
 
     timers = [
         {
             "id": TICK_TIMER_ID,
-            "name": "Giveaway Tick Timer",
+            "name": "[Giveaway] - Timer - Tick",
             "enabled": False,
             "repeat": True,
             "interval": 1,
@@ -331,16 +331,16 @@ def build_export_objects(main_cs_bytes: bytes, version: str):
         build_settings_open_gui_action(),
         make_action(
             action_id=INIT_ACTION_ID,
-            name="[INIT] Initialize Giveaway",
-            group="[Giveaway] 00 - Core & Settings",
+            name="[Giveaway] - Core - Initialize",
+            group="[sbot_giveaway] Giveaway - Core",
             sub_actions=[
                 make_exec_method("InitGiveaway", stable_guid("sub:init_exec"), 0),
             ],
         ),
         make_action(
             action_id=UPDATE_CHECK_ACTION_ID,
-            name="[UPDATE] Check For Update",
-            group="[Giveaway] 00 - Core & Settings",
+            name="[Giveaway] - Core - Update Check (!giveawayUpdate)",
+            group="[sbot_giveaway] Giveaway - Core",
             triggers=[make_command_trigger(cmd_update_id, stable_guid("trig:update"))],
             sub_actions=[
                 make_exec_method("CheckUpdateManual", stable_guid("sub:upd_exec"), 0),
@@ -348,8 +348,8 @@ def build_export_objects(main_cs_bytes: bytes, version: str):
         ),
         make_action(
             action_id=UPDATE_DOWNLOAD_ACTION_ID,
-            name="[UPDATE] Download Update",
-            group="[Giveaway] 00 - Core & Settings",
+            name="[Giveaway] - Core - Update Download (!giveawayGetUpdate)",
+            group="[sbot_giveaway] Giveaway - Core",
             triggers=[make_command_trigger(cmd_getupdate_id, stable_guid("trig:getupdate"))],
             sub_actions=[
                 make_exec_method("DownloadUpdate", stable_guid("sub:dl_exec"), 0),
@@ -357,8 +357,8 @@ def build_export_objects(main_cs_bytes: bytes, version: str):
         ),
         make_action(
             action_id=JOIN_ACTION_ID,
-            name="[Giveaway] Join / Buy Tickets",
-            group="[Giveaway] 01 - Viewer Commands",
+            name="[Giveaway] - Join / Buy Tickets",
+            group="[sbot_giveaway] Giveaway - Viewer Commands",
             triggers=[make_command_trigger(cmd_join_id, stable_guid("trig:join"))],
             sub_actions=[
                 make_twitch_follow_age_subaction(stable_guid("sub:join_follow_age"), 0),
@@ -367,8 +367,8 @@ def build_export_objects(main_cs_bytes: bytes, version: str):
         ),
         make_action(
             action_id=CLAIM_ACTION_ID,
-            name="[Giveaway] Claim Prize",
-            group="[Giveaway] 01 - Viewer Commands",
+            name="[Giveaway] - Claim Prize",
+            group="[sbot_giveaway] Giveaway - Viewer Commands",
             triggers=[make_command_trigger(cmd_claim_id, stable_guid("trig:claim"))],
             sub_actions=[
                 make_exec_method("ClaimGiveaway", stable_guid("sub:claim_exec"), 0),
@@ -376,8 +376,8 @@ def build_export_objects(main_cs_bytes: bytes, version: str):
         ),
         make_action(
             action_id=MY_TICKETS_ACTION_ID,
-            name="[Giveaway] My Tickets & Chance",
-            group="[Giveaway] 01 - Viewer Commands",
+            name="[Giveaway] - My Tickets & Chance",
+            group="[sbot_giveaway] Giveaway - Viewer Commands",
             triggers=[make_command_trigger(cmd_tickets_id, stable_guid("trig:tickets"))],
             sub_actions=[
                 make_exec_method("CheckMyTickets", stable_guid("sub:tickets_exec"), 0),
@@ -385,8 +385,8 @@ def build_export_objects(main_cs_bytes: bytes, version: str):
         ),
         make_action(
             action_id=CHECK_RANK_ACTION_ID,
-            name="[Giveaway] Check Rank",
-            group="[Giveaway] 01 - Viewer Commands",
+            name="[Giveaway] - Check Rank",
+            group="[sbot_giveaway] Giveaway - Viewer Commands",
             triggers=[make_command_trigger(cmd_rank_id, stable_guid("trig:rank"))],
             sub_actions=[
                 make_exec_method("CheckGiveawayRank", stable_guid("sub:rank_exec"), 0),
@@ -394,8 +394,8 @@ def build_export_objects(main_cs_bytes: bytes, version: str):
         ),
         make_action(
             action_id=CONTROL_ACTION_ID,
-            name="[Giveaway] Control Command",
-            group="[Giveaway] 02 - Mod & Control",
+            name="[Giveaway] - Control Command",
+            group="[sbot_giveaway] Giveaway - Mod & Control",
             triggers=[make_command_trigger(cmd_control_id, stable_guid("trig:control"))],
             sub_actions=[
                 make_exec_method("HandleGiveawayCommand", stable_guid("sub:ctrl_exec"), 0),
@@ -403,8 +403,8 @@ def build_export_objects(main_cs_bytes: bytes, version: str):
         ),
         make_action(
             action_id=TICK_TIMER_ACTION_ID,
-            name="[Giveaway] Tick Timer",
-            group="[Giveaway] 02 - Mod & Control",
+            name="[Giveaway] - Tick Timer",
+            group="[sbot_giveaway] Giveaway - Mod & Control",
             queue_id=TICK_TIMER_QUEUE_ID,
             exclude_from_history=True,
             exclude_from_pending=True,
@@ -418,7 +418,7 @@ def build_export_objects(main_cs_bytes: bytes, version: str):
     queues = [
         {
             "id": TICK_TIMER_QUEUE_ID,
-            "name": "Giveaway Timer",
+            "name": "[Giveaway] - Queue - Timer",
             "blocking": True,
         }
     ]

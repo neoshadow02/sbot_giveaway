@@ -56,7 +56,7 @@ public class CPHInline
     private const string StreamElementsJwtFileName = "streamelements_jwt.txt";
     private const string StreamElementsJwtEnvVar = "SBOT_GIVEAWAY_SE_JWT";
     private const string StreamElementsApiHost = "api.streamelements.com";
-    private const string DefaultTickTimerName = "Giveaway Tick Timer";
+    private const string DefaultTickTimerName = "[Giveaway] - Timer - Tick";
     private const string DefaultTickTimerId = "d7a807d4-37f7-5b15-9942-34a1c3f90b10";
 
     private const int UpdateCheckIntervalHours = 24;

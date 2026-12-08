@@ -230,6 +230,8 @@ public class TestableCPHInline : CPHInline
     public string TestBuildSettingsXaml() => BuildSettingsXaml();
     public List<string> TestLoadStreamerBotCommands(string currentCmd, string defaultCmd, string[] fallbackDefaults, string[] extraExcludedTokens)
         => LoadStreamerBotCommands(currentCmd, defaultCmd, fallbackDefaults, extraExcludedTokens);
+    public List<string> TestLoadMultirankSystems(string currentSystem) => LoadMultirankSystems(currentSystem);
+    public List<MultirankEntry> TestLoadMultirankRanks(string systemName, string currentRank) => LoadMultirankRanks(systemName, currentRank);
     protected override string GetOptionalStreamElementsJwt()
         => !string.IsNullOrEmpty(MockStreamElementsJwt) ? MockStreamElementsJwt : base.GetOptionalStreamElementsJwt();
     protected override bool TryCopyToClipboard(string text)
@@ -1342,6 +1344,318 @@ public class Program
                 var errList = sut.TestLoadStreamerBotCommands("!claim", "!claim", new[] { "!claim" }, new[] { "!join", "!enter" });
                 AssertTrue(errList.Count == 1 && errList[0] == "!claim", "Exception in GetCommands() must fall back safely to !claim");
                 sut.CPH.ThrowOnGetCommands = false;
+            });
+
+            // 23. Templates persistence, normalization, deduplication & default cleanup
+            RunTest("Templates_SettingsJson_RoundTrip_Normalization_And_DefaultCleanup", () =>
+            {
+                string dir = Path.Combine(tempDir, "tpl_persist");
+                Directory.CreateDirectory(dir);
+                var sut = CreateSut(dir, "de");
+
+                var cfg = new CPHInline.PluginSettings
+                {
+                    Language = "de",
+                    DefaultPrize = "Global Prize",
+                    DefaultTemplateKey = "SteamKey",
+                    Templates = new List<CPHInline.GiveawayTemplate>
+                    {
+                        new CPHInline.GiveawayTemplate
+                        {
+                            Key = " SteamKey ",
+                            Prize = "Steam Game Key",
+                            DurationMin = 10,
+                            CurrencySystem = "none",
+                            TicketCost = 500, // must be forced to 0 when CurrencySystem == "none"
+                            JoinCommand = "!steam",
+                            ClaimCommand = "!abholen",
+                            RequireSubscriber = true,
+                            WinnerActionName = "[Steam] Send Key"
+                        },
+                        new CPHInline.GiveawayTemplate
+                        {
+                            Key = "steamkey", // duplicate (case-insensitive) -> must be dropped
+                            Prize = "Duplicate"
+                        },
+                        new CPHInline.GiveawayTemplate
+                        {
+                            Key = "sub-special",
+                            Prize = "VIP Merch",
+                            DurationMin = 15,
+                            CurrencySystem = "uservar",
+                            TicketCost = 200
+                        }
+                    }
+                };
+
+                AssertTrue(sut.TestSaveSettings(cfg), "SaveSettings with templates must succeed");
+                var loaded = sut.TestLoadSettings(true);
+                AssertEqual(2, loaded.Templates.Count, "Duplicate template key must be deduplicated");
+                AssertEqual("steamkey", loaded.DefaultTemplateKey, "DefaultTemplateKey must be normalized");
+                AssertEqual("steamkey", loaded.Templates[0].Key, "First template key normalized");
+                AssertEqual(0, loaded.Templates[0].TicketCost, "CurrencySystem 'none' must force TicketCost=0");
+                AssertEqual("!steam", loaded.Templates[0].JoinCommand, "Custom JoinCommand persisted");
+                AssertEqual("!abholen", loaded.Templates[0].ClaimCommand, "Custom ClaimCommand persisted");
+                AssertEqual("[Steam] Send Key", loaded.Templates[0].WinnerActionName, "WinnerActionName persisted");
+
+                // Setting DefaultTemplateKey to a missing template clears it on normalize
+                loaded.DefaultTemplateKey = "does-not-exist";
+                AssertTrue(sut.TestSaveSettings(loaded), "SaveSettings with invalid default must succeed");
+                var reloaded = sut.TestLoadSettings(true);
+                AssertEqual("", reloaded.DefaultTemplateKey, "Invalid DefaultTemplateKey must be cleared");
+            });
+
+            // 24. !giveaway start with Default Template vs global fallback
+            RunTest("StartCommand_DefaultTemplate_And_GlobalFallback", () =>
+            {
+                string dir = Path.Combine(tempDir, "tpl_default");
+                Directory.CreateDirectory(dir);
+                var sut = CreateSut(dir, "de");
+
+                var cfg = new CPHInline.PluginSettings
+                {
+                    Language = "de",
+                    DefaultPrize = "Global Standardpreis",
+                    DefaultDurationMin = 5,
+                    CurrencySystem = "uservar",
+                    TicketCost = 100,
+                    DefaultTemplateKey = "steamkey",
+                    Templates = new List<CPHInline.GiveawayTemplate>
+                    {
+                        new CPHInline.GiveawayTemplate
+                        {
+                            Key = "steamkey",
+                            Prize = "Zelda Steam Key",
+                            DurationMin = 7,
+                            CurrencySystem = "none",
+                            TicketCost = 0,
+                            JoinCommand = "!steamjoin",
+                            ClaimCommand = "!steamclaim"
+                        }
+                    }
+                };
+                AssertTrue(sut.TestSaveSettings(cfg), "SaveSettings must succeed");
+
+                // !giveaway start (no args) -> starts Default Template 'steamkey'
+                sut.CPH.SentMessages.Clear();
+                sut.CPH.Args = new Dictionary<string, object> { { "isModerator", true }, { "user", "Mod" }, { "rawInput", "start" } };
+                sut.HandleGiveawayCommand();
+                AssertTrue(sut.CPH.SentMessages.Count > 0 && sut.CPH.SentMessages[0].Contains("Zelda Steam Key"),
+                    "Expected Default Template prize in chat: " + string.Join(" | ", sut.CPH.SentMessages));
+                AssertTrue(sut.CPH.SentMessages[0].Contains("!steamjoin"), "Expected custom JoinCommand from Default Template");
+
+                // Cancel and clear DefaultTemplateKey -> !giveaway start falls back to global defaults
+                sut.CPH.Args = new Dictionary<string, object> { { "isModerator", true }, { "user", "Mod" }, { "rawInput", "cancel" } };
+                sut.HandleGiveawayCommand();
+
+                cfg.DefaultTemplateKey = "";
+                AssertTrue(sut.TestSaveSettings(cfg), "SaveSettings clearing default must succeed");
+                sut.CPH.SentMessages.Clear();
+                sut.CPH.Args = new Dictionary<string, object> { { "isModerator", true }, { "user", "Mod" }, { "rawInput", "start" } };
+                sut.HandleGiveawayCommand();
+                AssertTrue(sut.CPH.SentMessages.Count > 0 && sut.CPH.SentMessages[0].Contains("Global Standardpreis"),
+                    "Expected global fallback prize when no default template set: " + string.Join(" | ", sut.CPH.SentMessages));
+            });
+
+            // 25. !giveaway start <key> (case-insensitive), custom Join/Claim validation, WinnerActionName & inline overrides
+            RunTest("StartCommand_NamedTemplate_CaseInsensitive_CustomCommands_WinnerAction_And_Overrides", () =>
+            {
+                string dir = Path.Combine(tempDir, "tpl_named");
+                Directory.CreateDirectory(dir);
+                var sut = CreateSut(dir, "de");
+
+                var cfg = new CPHInline.PluginSettings
+                {
+                    Language = "de",
+                    CurrencySystem = "uservar",
+                    TicketCost = 100,
+                    WinnerActionName = "[Global] Winner",
+                    Templates = new List<CPHInline.GiveawayTemplate>
+                    {
+                        new CPHInline.GiveawayTemplate
+                        {
+                            Key = "steamkey",
+                            Prize = "Indie Steam Key",
+                            DurationMin = 5,
+                            CurrencySystem = "none",
+                            TicketCost = 0,
+                            JoinCommand = "!steamjoin",
+                            ClaimCommand = "!steamclaim",
+                            RequireClaim = true,
+                            ClaimTimeoutSec = 60,
+                            WinnerActionName = "[Steam] Send Key"
+                        },
+                        new CPHInline.GiveawayTemplate
+                        {
+                            Key = "silent",
+                            Prize = "No-Action Prize",
+                            DurationMin = 5,
+                            CurrencySystem = "none",
+                            TicketCost = 0,
+                            RequireClaim = false,
+                            WinnerActionName = "" // explicitly NO winner action despite global WinnerActionName
+                        }
+                    }
+                };
+                AssertTrue(sut.TestSaveSettings(cfg), "SaveSettings must succeed");
+
+                // Start via case-insensitive key
+                sut.CPH.SentMessages.Clear();
+                sut.CPH.Args = new Dictionary<string, object> { { "isModerator", true }, { "user", "Mod" }, { "rawInput", "Start STEAMKEY" } };
+                sut.HandleGiveawayCommand();
+                AssertTrue(sut.CPH.SentMessages.Count > 0 && sut.CPH.SentMessages[0].Contains("Indie Steam Key"), "Template should start case-insensitively");
+
+                // Wrong join command (!join) must be ignored during !steamjoin round
+                sut.CPH.SentMessages.Clear();
+                sut.CPH.Args = new Dictionary<string, object>
+                {
+                    { "userId", "u1" }, { "userName", "link" }, { "user", "Link" },
+                    { "command", "!join" }, { "rawInput", "" }
+                };
+                sut.JoinGiveaway();
+                AssertEqual(0, sut.CPH.SentMessages.Count, "Wrong join command must be silently ignored");
+
+                // Correct join command (!steamjoin) succeeds
+                sut.CPH.Args = new Dictionary<string, object>
+                {
+                    { "userId", "u1" }, { "userName", "link" }, { "user", "Link" },
+                    { "command", "!steamjoin" }, { "rawInput", "" }
+                };
+                sut.JoinGiveaway();
+                AssertTrue(sut.CPH.SentMessages.Count == 1 && sut.CPH.SentMessages[0].Contains("Link"), "Matching template JoinCommand must succeed");
+
+                // Close & Draw -> PENDING_CLAIM
+                sut.CPH.Args = new Dictionary<string, object> { { "isModerator", true }, { "user", "Mod" }, { "rawInput", "close" } };
+                sut.HandleGiveawayCommand();
+
+                // Wrong claim command (!claim) ignored
+                sut.CPH.ExecutedActions.Clear();
+                sut.CPH.Args = new Dictionary<string, object>
+                {
+                    { "userId", "u1" }, { "userName", "link" }, { "user", "Link" },
+                    { "command", "!claim" }, { "rawInput", "" }
+                };
+                sut.ClaimGiveaway();
+                AssertEqual(0, sut.CPH.ExecutedActions.Count, "Wrong claim command must not claim");
+
+                // Matching claim command (!steamclaim) claims & runs template WinnerActionName with giveawayTemplate arg
+                sut.CPH.Args = new Dictionary<string, object>
+                {
+                    { "userId", "u1" }, { "userName", "link" }, { "user", "Link" },
+                    { "command", "!steamclaim" }, { "rawInput", "" }
+                };
+                sut.ClaimGiveaway();
+                AssertTrue(sut.CPH.ExecutedActions.Contains("[Steam] Send Key"), "Template WinnerActionName must be executed");
+                AssertEqual("steamkey", sut.CPH.Args.ContainsKey("giveawayTemplate") ? sut.CPH.Args["giveawayTemplate"].ToString() : "",
+                    "giveawayTemplate argument must be set for WinnerAction");
+
+                // Reset and test inline overrides + empty WinnerActionName on 'silent' template
+                sut.CPH.Args = new Dictionary<string, object> { { "isModerator", true }, { "user", "Mod" }, { "rawInput", "reset" } };
+                sut.HandleGiveawayCommand();
+
+                sut.CPH.SentMessages.Clear();
+                sut.CPH.ExecutedActions.Clear();
+                sut.CPH.Args = new Dictionary<string, object> { { "isModerator", true }, { "user", "Mod" }, { "rawInput", "start silent \"Hollow Knight\" 12" } };
+                sut.HandleGiveawayCommand();
+                AssertTrue(sut.CPH.SentMessages[0].Contains("Hollow Knight") && sut.CPH.SentMessages[0].Contains("12m"),
+                    "Inline overrides must apply on top of template: " + sut.CPH.SentMessages[0]);
+
+                sut.CPH.Args = new Dictionary<string, object> { { "userId", "u1" }, { "userName", "link" }, { "user", "Link" }, { "command", "!join" }, { "rawInput", "" } };
+                sut.JoinGiveaway();
+                sut.CPH.Args = new Dictionary<string, object> { { "isModerator", true }, { "user", "Mod" }, { "rawInput", "close" } };
+                sut.HandleGiveawayCommand();
+                AssertEqual(0, sut.CPH.ExecutedActions.Count, "Template with empty WinnerActionName must NOT run global WinnerActionName");
+            });
+
+            // 26. Unknown template error & !giveaway templates listing
+            RunTest("StartCommand_UnknownTemplate_And_TemplatesListCommand", () =>
+            {
+                string dir = Path.Combine(tempDir, "tpl_list");
+                Directory.CreateDirectory(dir);
+                var sut = CreateSut(dir, "de");
+
+                // No templates yet
+                sut.CPH.SentMessages.Clear();
+                sut.CPH.Args = new Dictionary<string, object> { { "isModerator", true }, { "user", "Mod" }, { "rawInput", "templates" } };
+                sut.HandleGiveawayCommand();
+                AssertTrue(sut.CPH.SentMessages.Count == 1 && sut.CPH.SentMessages[0].Contains("Noch keine Giveaway-Vorlagen"),
+                    "Expected no-templates message: " + string.Join(" | ", sut.CPH.SentMessages));
+
+                // Save two templates with one default
+                var cfg = new CPHInline.PluginSettings
+                {
+                    Language = "de",
+                    DefaultTemplateKey = "steamkey",
+                    Templates = new List<CPHInline.GiveawayTemplate>
+                    {
+                        new CPHInline.GiveawayTemplate { Key = "steamkey", Prize = "Steam Key" },
+                        new CPHInline.GiveawayTemplate { Key = "vip", Prize = "VIP Prize" }
+                    }
+                };
+                AssertTrue(sut.TestSaveSettings(cfg), "SaveSettings must succeed");
+
+                sut.CPH.SentMessages.Clear();
+                sut.CPH.Args = new Dictionary<string, object> { { "isModerator", true }, { "user", "Mod" }, { "rawInput", "templates" } };
+                sut.HandleGiveawayCommand();
+                AssertTrue(sut.CPH.SentMessages[0].Contains("steamkey [Default]") && sut.CPH.SentMessages[0].Contains("vip"),
+                    "Templates list must show keys and [Default] marker: " + sut.CPH.SentMessages[0]);
+
+                sut.CPH.SentMessages.Clear();
+                sut.CPH.Args = new Dictionary<string, object> { { "isModerator", true }, { "user", "Mod" }, { "rawInput", "start unbekannt" } };
+                sut.HandleGiveawayCommand();
+                AssertTrue(sut.CPH.SentMessages[0].Contains("unbekannt") && sut.CPH.SentMessages[0].Contains("steamkey [Default]"),
+                    "Unknown template must show error and available templates: " + sut.CPH.SentMessages[0]);
+            });
+
+            // 27. StartGiveaway() public entry point via giveawayTemplate action argument
+            RunTest("StartGiveaway_PublicMethod_ViaActionArgument", () =>
+            {
+                string dir = Path.Combine(tempDir, "tpl_action");
+                Directory.CreateDirectory(dir);
+                var sut = CreateSut(dir, "en");
+
+                var cfg = new CPHInline.PluginSettings
+                {
+                    Language = "en",
+                    DefaultTemplateKey = "steamkey",
+                    Templates = new List<CPHInline.GiveawayTemplate>
+                    {
+                        new CPHInline.GiveawayTemplate { Key = "steamkey", Prize = "Action Steam Key", CurrencySystem = "none" }
+                    }
+                };
+                AssertTrue(sut.TestSaveSettings(cfg), "SaveSettings must succeed");
+
+                sut.CPH.SentMessages.Clear();
+                sut.CPH.Args = new Dictionary<string, object> { { "isBroadcaster", true }, { "user", "Streamer" }, { "giveawayTemplate", "steamkey" } };
+                sut.StartGiveaway();
+                AssertTrue(sut.CPH.SentMessages.Count > 0 && sut.CPH.SentMessages[0].Contains("Action Steam Key"),
+                    "StartGiveaway() via giveawayTemplate arg must start template");
+            });
+
+            // 28. GUI MultiRank system & rank dropdown loading from sbot_multirank GlobalVars
+            RunTest("Gui_MultirankDropdowns_LoadSystemsAndRanks_WithFallbacks", () =>
+            {
+                var sut = CreateSut(tempDir, "de");
+                sut.CPH.SetGlobalVar("MULTIRANK_knownSystems", "[\"Watchtime\",\"Giveaway\",\"giveaway\"]", true);
+                sut.CPH.SetGlobalVar("Giveaway", "[{\"Rank\":\"Gold\",\"Points\":500},{\"Rank\":\"Bronze\",\"Points\":0},{\"Rank\":\"Silber\",\"Points\":100}]", true);
+
+                var systems = sut.TestLoadMultirankSystems("LegacySys");
+                AssertEqual(3, systems.Count, "Expected deduplicated known systems + preserved current system");
+                AssertEqual("Giveaway", systems[0], "Systems should be sorted alphabetically");
+                AssertEqual("LegacySys", systems[1], "Preserved current system should be included");
+                AssertEqual("Watchtime", systems[2], "Watchtime system should be included");
+
+                var ranks = sut.TestLoadMultirankRanks("Giveaway", "CustomRank");
+                AssertEqual(4, ranks.Count, "Expected 3 sorted ranks + 1 preserved fallback rank");
+                AssertEqual("Bronze", ranks[0].Rank, "Ranks should be sorted by Points ascending (0)");
+                AssertEqual("Silber", ranks[1].Rank, "Second rank by Points (100)");
+                AssertEqual("Gold", ranks[2].Rank, "Third rank by Points (500)");
+                AssertEqual("CustomRank", ranks[3].Rank, "Preserved fallback rank should be appended");
+                AssertEqual(-1, ranks[3].Points, "Fallback rank should have Points = -1");
+
+                // Empty system returns only fallback if given, or empty list
+                var emptyRanks = sut.TestLoadMultirankRanks("", "");
+                AssertEqual(0, emptyRanks.Count, "Empty system & rank should return empty list");
             });
         }
         finally

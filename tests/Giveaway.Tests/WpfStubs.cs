@@ -219,6 +219,7 @@ namespace System.Windows.Controls
         public bool IsReadOnly { get; set; }
         public event EventHandler TextChanged;
         public void RaiseTextChanged() { TextChanged?.Invoke(this, EventArgs.Empty); }
+        public void SelectAll() { }
     }
 
     public class PasswordBox : UIElement

@@ -187,6 +187,10 @@ public class CPHInline
         @"^[A-Za-z0-9_.-]{1,64}$",
         RegexOptions.Compiled,
         RegexTimeout);
+    private static readonly Regex SafeTemplateKeyRegex = new Regex(
+        @"^[a-z0-9_-]{1,32}$",
+        RegexOptions.Compiled,
+        RegexTimeout);
 
     private static readonly string[] CustomMessageKeys = new string[]
     {
@@ -233,6 +237,9 @@ public class CPHInline
         "langMsgClaimed",
         "langMsgClaimTimeout",
         "langMsgClaimTimeoutReroll",
+        "langMsgTemplateNotFound",
+        "langMsgTemplateList",
+        "langMsgNoTemplates",
         "langMsgPermissionDenied",
         "langMsgUpdateAvailable",
         "langMsgUpdateUpToDate",
@@ -247,7 +254,7 @@ public class CPHInline
     // =========================================================================
     // STATE DATA MODELS (SERIALIZED TO GIVEAWAY_state_json)
     // =========================================================================
-    private class MultirankEntry
+    public class MultirankEntry
     {
         public string Rank { get; set; }
         public int Points { get; set; }
@@ -290,11 +297,15 @@ public class CPHInline
     {
         public string Status { get; set; } // IDLE, OPEN, CLOSED, DRAWING, PENDING_CLAIM, CLAIMED
         public string RoundId { get; set; }
+        public string TemplateKey { get; set; }
         public string Prize { get; set; }
         public string JoinCommand { get; set; }
         public string ClaimCommand { get; set; }
         public bool RequireClaim { get; set; }
         public int ClaimTimeoutSec { get; set; }
+        public bool? AutoDrawOnClose { get; set; }
+        public bool? AutoRerollOnClaimTimeout { get; set; }
+        public string WinnerActionName { get; set; }
         public string CurrencySystem { get; set; }
         public string CurrencyLabel { get; set; }
         public int TicketCost { get; set; }
@@ -404,6 +415,15 @@ public class CPHInline
 
                 case "create":
                     return OpenGiveawayInternal(lang, rest);
+
+                case "start":
+                    return StartGiveawayInternal(lang, rest, false);
+
+                case "templates":
+                case "presets":
+                case "vorlagen":
+                case "list":
+                    return ShowTemplatesListInternal(lang);
 
                 case "close":
                 case "stop":
@@ -666,6 +686,245 @@ public class CPHInline
         string joinCmd = NormalizeCommandToken(GetConfigString("giveawayJoinCommand", VarJoinCommand, "!join"), "!join");
         string currencyLabel = SanitizeLabel(GetConfigString("giveawayCurrencyLabel", VarCurrencyLabel, "Rubine"), "Points");
 
+        return OpenGiveawayWithResolvedConfig(
+            lang, "", prize, durationMin, currencySystem, currencyLabel, ticketCost,
+            minTickets, maxTickets, allowTopUp, subMult, vipMult, folMult, multMode,
+            reqFollower, totalMinFollowMinutes, reqSub, reqVip, rankSystemName, requiredRank,
+            reqClaim, claimCmd, claimTimeout, joinCmd, null, null, null);
+    }
+
+    public bool StartGiveaway()
+    {
+        bool ownedScope = BeginArgsScope(out Dictionary<string, object> prevArgs);
+        try
+        {
+            string lang = GetLanguage();
+            SyncSettingsFromArgs(lang);
+            string tplArg = GetArgString("giveawayTemplate");
+            string input = !string.IsNullOrWhiteSpace(tplArg) ? tplArg.Trim() : ResolveCommandInput();
+            return StartGiveawayInternal(lang, input, false);
+        }
+        catch (Exception ex)
+        {
+            CPH.LogError($"{LogTag} Error in StartGiveaway: {SanitizeLogText(ex.Message)}");
+            return true;
+        }
+        finally
+        {
+            if (ownedScope) EndArgsScope(prevArgs);
+        }
+    }
+
+    private bool StartGiveawayInternal(string lang, string inputArgs, bool skipPermissionCheck)
+    {
+        if (!skipPermissionCheck && !HasAdminPermission(out string callerName))
+        {
+            SafeSendMessage(Msg("langMsgPermissionDenied", lang).Replace("%user%", SanitizeUserName(callerName)));
+            return true;
+        }
+
+        PluginSettings settings = LoadSettings();
+        List<CreateArgToken> argTokens = TokenizeCreateArgs(inputArgs);
+
+        if (argTokens.Count == 0)
+        {
+            GiveawayTemplate defaultTpl = FindTemplateByKey(settings, settings.DefaultTemplateKey);
+            if (defaultTpl != null)
+            {
+                return OpenGiveawayFromTemplate(lang, settings, defaultTpl, null, null, null);
+            }
+            // No default template configured -> start with global defaults
+            return OpenGiveawayInternal(lang, "");
+        }
+
+        string requestedKey = StripInvisibleChatChars(argTokens[0].Value, true).Trim();
+        GiveawayTemplate tpl = FindTemplateByKey(settings, requestedKey);
+        if (tpl == null)
+        {
+            if (settings.Templates == null || settings.Templates.Count == 0)
+            {
+                SafeSendMessage(Msg("langMsgNoTemplates", lang));
+            }
+            else
+            {
+                string availableList = FormatTemplateSummaryList(settings);
+                SafeSendMessage(Msg("langMsgTemplateNotFound", lang)
+                    .Replace("%template%", SanitizePrize(requestedKey))
+                    .Replace("%templates%", availableList));
+            }
+            return true;
+        }
+
+        // Optional inline overrides after template key:
+        //   !giveaway start <key> [dauer] [kosten]
+        //   !giveaway start <key> "Titel" [dauer] [kosten]
+        string overridePrize = null;
+        int? overrideDuration = null;
+        int? overrideCost = null;
+
+        if (argTokens.Count > 1)
+        {
+            int idx = 1;
+            bool nextIsDuration = !argTokens[idx].IsQuoted &&
+                int.TryParse(argTokens[idx].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int directDur) &&
+                directDur >= 0 && directDur <= 1440;
+
+            if (!nextIsDuration)
+            {
+                if (!string.IsNullOrWhiteSpace(argTokens[idx].Value))
+                    overridePrize = argTokens[idx].Value;
+                idx++;
+            }
+
+            if (idx < argTokens.Count &&
+                !argTokens[idx].IsQuoted &&
+                int.TryParse(argTokens[idx].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsedMin) &&
+                parsedMin >= 0 && parsedMin <= 1440)
+            {
+                overrideDuration = parsedMin;
+                idx++;
+            }
+
+            if (idx < argTokens.Count &&
+                !argTokens[idx].IsQuoted &&
+                int.TryParse(argTokens[idx].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsedCost) &&
+                parsedCost >= 0 && parsedCost <= 10000000)
+            {
+                overrideCost = parsedCost;
+            }
+        }
+
+        return OpenGiveawayFromTemplate(lang, settings, tpl, overridePrize, overrideDuration, overrideCost);
+    }
+
+    private bool ShowTemplatesListInternal(string lang)
+    {
+        if (!HasAdminPermission(out string callerName))
+        {
+            SafeSendMessage(Msg("langMsgPermissionDenied", lang).Replace("%user%", SanitizeUserName(callerName)));
+            return true;
+        }
+
+        PluginSettings settings = LoadSettings();
+        if (settings.Templates == null || settings.Templates.Count == 0)
+        {
+            SafeSendMessage(Msg("langMsgNoTemplates", lang));
+            return true;
+        }
+
+        SafeSendMessage(Msg("langMsgTemplateList", lang)
+            .Replace("%templates%", FormatTemplateSummaryList(settings)));
+        return true;
+    }
+
+    private string FormatTemplateSummaryList(PluginSettings settings)
+    {
+        if (settings == null || settings.Templates == null || settings.Templates.Count == 0)
+            return "-";
+
+        var parts = new List<string>();
+        string defKey = settings.DefaultTemplateKey ?? "";
+        for (int i = 0; i < settings.Templates.Count; i++)
+        {
+            GiveawayTemplate t = settings.Templates[i];
+            if (t == null || string.IsNullOrEmpty(t.Key)) continue;
+            bool isDef = !string.IsNullOrEmpty(defKey) && string.Equals(t.Key, defKey, StringComparison.OrdinalIgnoreCase);
+            parts.Add(isDef ? (t.Key + " [Default]") : t.Key);
+        }
+        return parts.Count > 0 ? string.Join(", ", parts) : "-";
+    }
+
+    private bool OpenGiveawayFromTemplate(
+        string lang,
+        PluginSettings settings,
+        GiveawayTemplate tpl,
+        string overridePrize,
+        int? overrideDuration,
+        int? overrideCost)
+    {
+        TryRunScheduledUpdateCheck(lang);
+
+        string prize = SanitizePrize(!string.IsNullOrWhiteSpace(overridePrize) ? overridePrize : tpl.Prize);
+        int durationMin = ClampInt(overrideDuration.HasValue ? overrideDuration.Value : tpl.DurationMin, 0, 1440);
+
+        string globalCurrency = NormalizeCurrencySystem(GetConfigString("giveawayCurrencySystem", VarCurrencySystem, settings != null ? settings.CurrencySystem : "uservar"));
+        string currencySystem = string.IsNullOrWhiteSpace(tpl.CurrencySystem)
+            ? globalCurrency
+            : NormalizeCurrencySystem(tpl.CurrencySystem);
+
+        int rawCost = overrideCost.HasValue ? overrideCost.Value : tpl.TicketCost;
+        int ticketCost = currencySystem == "none" ? 0 : ClampInt(rawCost, 0, 10000000);
+
+        int minTickets = ClampInt(tpl.MinTicketsPerUser, 1, 1000);
+        int maxTickets = ClampInt(tpl.MaxTicketsPerUser, minTickets, 10000);
+        bool allowTopUp = tpl.AllowTopUp;
+
+        double subMult = ClampDouble(tpl.SubMultiplier, 1.0, 100.0);
+        double vipMult = ClampDouble(tpl.VipMultiplier, 1.0, 100.0);
+        double folMult = ClampDouble(tpl.FollowerMultiplier, 1.0, 100.0);
+        string multMode = NormalizeMultiplierMode(tpl.MultiplierMode);
+
+        int minFollowDays = ClampInt(tpl.MinFollowDays, 0, 10000);
+        int minFollowMinutes = ClampInt(tpl.MinFollowMinutes, 0, 10000000);
+        int totalMinFollowMinutes = (minFollowDays * 1440) + minFollowMinutes;
+        bool reqFollower = tpl.RequireFollower || totalMinFollowMinutes > 0;
+
+        bool reqSub = tpl.RequireSubscriber;
+        bool reqVip = tpl.RequireVip;
+        string rankSystemName = StripControlChars(tpl.RankSystemName ?? "").Trim();
+        string requiredRank = StripControlChars(tpl.RequiredRank ?? "").Trim();
+
+        bool reqClaim = tpl.RequireClaim;
+        int claimTimeout = ClampInt(tpl.ClaimTimeoutSec, 10, 600);
+
+        string globalJoin = NormalizeCommandToken(GetConfigString("giveawayJoinCommand", VarJoinCommand, settings != null ? settings.JoinCommand : "!join"), "!join");
+        string globalClaim = NormalizeCommandToken(GetConfigString("giveawayClaimCommand", VarClaimCommand, settings != null ? settings.ClaimCommand : "!claim"), "!claim");
+        string joinCmd = string.IsNullOrWhiteSpace(tpl.JoinCommand)
+            ? globalJoin
+            : NormalizeCommandToken(tpl.JoinCommand, globalJoin);
+        string claimCmd = string.IsNullOrWhiteSpace(tpl.ClaimCommand)
+            ? globalClaim
+            : NormalizeCommandToken(tpl.ClaimCommand, globalClaim);
+
+        string currencyLabel = SanitizeLabel(GetConfigString("giveawayCurrencyLabel", VarCurrencyLabel, settings != null ? settings.CurrencyLabel : "Rubine"), "Points");
+        string winnerAction = StripControlChars(tpl.WinnerActionName ?? "").Trim();
+
+        return OpenGiveawayWithResolvedConfig(
+            lang, tpl.Key ?? "", prize, durationMin, currencySystem, currencyLabel, ticketCost,
+            minTickets, maxTickets, allowTopUp, subMult, vipMult, folMult, multMode,
+            reqFollower, totalMinFollowMinutes, reqSub, reqVip, rankSystemName, requiredRank,
+            reqClaim, claimCmd, claimTimeout, joinCmd, tpl.AutoDrawOnClose, tpl.AutoRerollOnClaimTimeout, winnerAction);
+    }
+
+    private bool OpenGiveawayWithResolvedConfig(
+        string lang,
+        string activeTemplateKey,
+        string prize,
+        int durationMin,
+        string currencySystem,
+        string currencyLabel,
+        int ticketCost,
+        int minTickets,
+        int maxTickets,
+        bool allowTopUp,
+        double subMult,
+        double vipMult,
+        double folMult,
+        string multMode,
+        bool reqFollower,
+        int totalMinFollowMinutes,
+        bool reqSub,
+        bool reqVip,
+        string rankSystemName,
+        string requiredRank,
+        bool reqClaim,
+        string claimCmd,
+        int claimTimeout,
+        string joinCmd,
+        bool? autoDrawOnClose,
+        bool? autoRerollOnClaimTimeout,
+        string winnerActionName)
+    {
         GiveawayState state;
         DateTime nowUtc = GetUtcNow();
         lock (StateLock)
@@ -681,11 +940,15 @@ public class CPHInline
             {
                 Status = "OPEN",
                 RoundId = Guid.NewGuid().ToString("N").Substring(0, 12),
+                TemplateKey = activeTemplateKey ?? "",
                 Prize = prize,
                 JoinCommand = joinCmd,
                 ClaimCommand = claimCmd,
                 RequireClaim = reqClaim,
                 ClaimTimeoutSec = claimTimeout,
+                AutoDrawOnClose = autoDrawOnClose,
+                AutoRerollOnClaimTimeout = autoRerollOnClaimTimeout,
+                WinnerActionName = winnerActionName,
                 CurrencySystem = currencySystem,
                 CurrencyLabel = currencyLabel,
                 TicketCost = ticketCost,
@@ -722,9 +985,9 @@ public class CPHInline
 
         BroadcastStateEvent("GIVEAWAY_STATE", state, lang);
 
-        string templateKey = state.TicketCost > 0 ? "langMsgOpened" : "langMsgOpenedFree";
+        string msgKey = state.TicketCost > 0 ? "langMsgOpened" : "langMsgOpenedFree";
         string timeText = durationMin > 0 ? FormatDurationShort(durationMin * 60) : "∞";
-        SafeSendMessage(Msg(templateKey, lang)
+        SafeSendMessage(Msg(msgKey, lang)
             .Replace("%prize%", state.Prize)
             .Replace("%command%", state.JoinCommand)
             .Replace("%cost%", state.TicketCost.ToString(CultureInfo.InvariantCulture))
@@ -754,6 +1017,7 @@ public class CPHInline
             string safeDisplay = SanitizeUserName(displayName);
             string platform = DetectPlatform();
             string userKey = BuildUserKey(platform, userId, userLogin);
+            string commandUsed = GetArgString("command");
 
             // 1. Check giveaway state & deadline
             GiveawayState snapshot;
@@ -765,6 +1029,18 @@ public class CPHInline
                 {
                     SafeSendMessage(Msg("langMsgNotOpen", lang).Replace("%user%", safeDisplay));
                     return true;
+                }
+
+                // Validate configured join command when a command token was provided
+                if (!string.IsNullOrEmpty(commandUsed))
+                {
+                    string expectedJoin = NormalizeCommandToken(snapshot.JoinCommand, "!join");
+                    string usedJoin = commandUsed.Trim();
+                    bool matchesJoin = string.Equals(usedJoin, expectedJoin, StringComparison.OrdinalIgnoreCase)
+                        || (string.Equals(expectedJoin, "!join", StringComparison.OrdinalIgnoreCase)
+                            && string.Equals(usedJoin, "!enter", StringComparison.OrdinalIgnoreCase));
+                    if (!matchesJoin)
+                        return true;
                 }
 
                 if (TryParseIsoUtc(snapshot.EndUtc, out DateTime endUtc) && GetUtcNow() >= endUtc)
@@ -1335,9 +1611,10 @@ public class CPHInline
             return true;
         }
 
-        bool autoDraw = IsConfigBoolTrue("giveawayAutoDrawOnClose", VarAutoDrawOnClose, true);
+        bool defaultAutoDraw = IsConfigBoolTrue("giveawayAutoDrawOnClose", VarAutoDrawOnClose, true);
         int autoHideSec = GetConfigInt("giveawayOverlayAutoHideSec", VarOverlayAutoHideSec, 30, 0, 3600);
         GiveawayState state;
+        bool autoDraw = defaultAutoDraw;
         int totalTickets;
         double totalWeight;
         lock (StateLock)
@@ -1349,6 +1626,9 @@ public class CPHInline
                     SafeSendMessage(Msg("langMsgNotOpen", lang).Replace("%user%", ""));
                 return true;
             }
+
+            if (state.AutoDrawOnClose.HasValue)
+                autoDraw = state.AutoDrawOnClose.Value;
 
             state.Status = "CLOSED";
             state.EndUtc = "";
@@ -1794,6 +2074,7 @@ public class CPHInline
             string reminderCmd = "!join";
             GiveawayWinner expiredWinner = null;
             string expiredPrize = "";
+            bool? expiredAutoReroll = null;
 
             lock (StateLock)
             {
@@ -1837,6 +2118,7 @@ public class CPHInline
                         shouldClaimTimeout = true;
                         expiredWinner = state.CurrentWinner;
                         expiredPrize = state.Prize;
+                        expiredAutoReroll = state.AutoRerollOnClaimTimeout;
                         state.Status = "CLOSED";
                         state.ClaimDeadlineUtc = "";
                         SaveStateUnsafe(state);
@@ -1882,7 +2164,9 @@ public class CPHInline
 
             if (shouldClaimTimeout && expiredWinner != null)
             {
-                bool autoReroll = IsConfigBoolTrue("giveawayAutoRerollOnClaimTimeout", VarAutoRerollOnClaimTimeout, false);
+                bool autoReroll = expiredAutoReroll.HasValue
+                    ? expiredAutoReroll.Value
+                    : IsConfigBoolTrue("giveawayAutoRerollOnClaimTimeout", VarAutoRerollOnClaimTimeout, false);
                 BroadcastClaimTimeoutEvent(expiredPrize, expiredWinner, autoReroll, lang);
 
                 SafeSendMessage(Msg(autoReroll ? "langMsgClaimTimeoutReroll" : "langMsgClaimTimeout", lang)
@@ -2577,7 +2861,9 @@ public class CPHInline
 
     private void TriggerOptionalWinnerAction(GiveawayState state, GiveawayWinner winner)
     {
-        string actionName = GetConfigString("giveawayWinnerActionName", VarWinnerActionName, "");
+        string actionName = state.WinnerActionName != null
+            ? state.WinnerActionName
+            : GetConfigString("giveawayWinnerActionName", VarWinnerActionName, "");
         if (string.IsNullOrWhiteSpace(actionName)) return;
 
         try
@@ -2586,6 +2872,7 @@ public class CPHInline
             CPH.SetArgument("giveawayWinnerLogin", winner.UserLogin);
             CPH.SetArgument("giveawayWinnerId", winner.UserId ?? "");
             CPH.SetArgument("giveawayPrize", state.Prize);
+            CPH.SetArgument("giveawayTemplate", state.TemplateKey ?? "");
             CPH.SetArgument("giveawayTickets", winner.Tickets);
             CPH.SetArgument("giveawayChance", winner.ChancePct);
             CPH.RunAction(actionName, true);
@@ -2606,6 +2893,7 @@ public class CPHInline
         {
             status = state.Status,
             roundId = state.RoundId ?? "",
+            templateKey = state.TemplateKey ?? "",
             prize = state.Prize ?? "",
             joinCommand = state.JoinCommand ?? "!join",
             claimCommand = state.ClaimCommand ?? "!claim",
@@ -4742,6 +5030,9 @@ public class CPHInline
             case "langMsgClaimed": return "✅ %user% hat den Gewinn '%prize%' erfolgreich bestätigt! Herzlichen Glückwunsch!";
             case "langMsgClaimTimeout": return "⌛ %user% hat '%prize%' nicht rechtzeitig bestätigt! Nutze !giveaway reroll für einen neuen Gewinner.";
             case "langMsgClaimTimeoutReroll": return "⌛ %user% hat '%prize%' nicht rechtzeitig bestätigt! Starte automatischen Reroll...";
+            case "langMsgTemplateNotFound": return "❌ Vorlage '%template%' nicht gefunden. Verfügbar: %templates%";
+            case "langMsgTemplateList": return "📋 Giveaway-Vorlagen: %templates%";
+            case "langMsgNoTemplates": return "ℹ️ Noch keine Giveaway-Vorlagen angelegt. Öffne die Settings-GUI → Tab 1 → Vorlagen.";
             case "langMsgPermissionDenied": return "❌ %user%, du hast keine Berechtigung für diesen Befehl! (Nur Moderatoren/Broadcaster)";
             case "langMsgUpdateAvailable": return "🔔 Giveaway-Update verfügbar! Aktuell: v%currentVersion% → Neu: v%latestVersion% | %url%";
             case "langMsgUpdateUpToDate": return "✅ Giveaway ist auf dem neuesten Stand (v%currentVersion%).";
@@ -4802,6 +5093,9 @@ public class CPHInline
             case "langMsgClaimed": return "✅ %user% claimed '%prize%'! Congratulations!";
             case "langMsgClaimTimeout": return "⌛ %user% did not claim '%prize%' in time! Use !giveaway reroll to pick a new winner.";
             case "langMsgClaimTimeoutReroll": return "⌛ %user% did not claim '%prize%' in time! Starting automatic reroll...";
+            case "langMsgTemplateNotFound": return "❌ Template '%template%' not found. Available: %templates%";
+            case "langMsgTemplateList": return "📋 Giveaway templates: %templates%";
+            case "langMsgNoTemplates": return "ℹ️ No giveaway templates configured yet. Open Settings GUI → Tab 1 → Templates.";
             case "langMsgPermissionDenied": return "❌ %user%, you don't have permission to use this command! (Moderators/Broadcaster only)";
             case "langMsgUpdateAvailable": return "🔔 Giveaway update available! Current: v%currentVersion% → Latest: v%latestVersion% | %url%";
             case "langMsgUpdateUpToDate": return "✅ Giveaway is up to date (v%currentVersion%).";
@@ -4862,6 +5156,9 @@ public class CPHInline
             case "langMsgClaimed": return "✅ ¡%user% reclamó '%prize%'! ¡Felicidades!";
             case "langMsgClaimTimeout": return "⌛ ¡%user% no reclamó '%prize%' a tiempo! Usa !giveaway reroll para un nuevo ganador.";
             case "langMsgClaimTimeoutReroll": return "⌛ ¡%user% no reclamó '%prize%' a tiempo! Iniciando nuevo sorteo automático...";
+            case "langMsgTemplateNotFound": return "❌ Plantilla '%template%' no encontrada. Disponibles: %templates%";
+            case "langMsgTemplateList": return "📋 Plantillas de sorteo: %templates%";
+            case "langMsgNoTemplates": return "ℹ️ Aún no hay plantillas configuradas. Abre la GUI de ajustes → Pestaña 1 → Plantillas.";
             case "langMsgPermissionDenied": return "❌ %user%, no tienes permiso para usar este comando. (Solo Moderadores/Broadcaster)";
             case "langMsgUpdateAvailable": return "🔔 ¡Actualización de Giveaway disponible! Actual: v%currentVersion% → Nueva: v%latestVersion% | %url%";
             case "langMsgUpdateUpToDate": return "✅ Giveaway está actualizado (v%currentVersion%).";
@@ -4922,6 +5219,9 @@ public class CPHInline
             case "langMsgClaimed": return "✅ %user% a confirmé le gain '%prize%' ! Félicitations !";
             case "langMsgClaimTimeout": return "⌛ %user% n'a pas confirmé '%prize%' à temps ! Utilisez !giveaway reroll.";
             case "langMsgClaimTimeoutReroll": return "⌛ %user% n'a pas confirmé '%prize%' à temps ! Nouveau tirage automatique...";
+            case "langMsgTemplateNotFound": return "❌ Modèle '%template%' introuvable. Disponibles : %templates%";
+            case "langMsgTemplateList": return "📋 Modèles de giveaway : %templates%";
+            case "langMsgNoTemplates": return "ℹ️ Aucun modèle configuré. Ouvre l'interface des paramètres → Onglet 1 → Modèles.";
             case "langMsgPermissionDenied": return "❌ %user%, vous n'avez pas la permission d'utiliser cette commande ! (Modérateurs/Broadcaster uniquement)";
             case "langMsgUpdateAvailable": return "🔔 Mise à jour Giveaway disponible ! Actuelle : v%currentVersion% → Nouvelle : v%latestVersion% | %url%";
             case "langMsgUpdateUpToDate": return "✅ Giveaway est à jour (v%currentVersion%).";
@@ -4982,6 +5282,9 @@ public class CPHInline
             case "langMsgClaimed": return "✅ %user% confirmou o prêmio '%prize%'! Parabéns!";
             case "langMsgClaimTimeout": return "⌛ %user% não confirmou '%prize%' a tempo! Use !giveaway reroll.";
             case "langMsgClaimTimeoutReroll": return "⌛ %user% não confirmou '%prize%' a tempo! Iniciando reroll automático...";
+            case "langMsgTemplateNotFound": return "❌ Modelo '%template%' não encontrado. Disponíveis: %templates%";
+            case "langMsgTemplateList": return "📋 Modelos de sorteio: %templates%";
+            case "langMsgNoTemplates": return "ℹ️ Nenhum modelo configurado ainda. Abra a GUI de configurações → Aba 1 → Modelos.";
             case "langMsgPermissionDenied": return "❌ %user%, você não tem permissão para usar este comando! (Apenas Moderadores/Broadcaster)";
             case "langMsgUpdateAvailable": return "🔔 Atualização de Giveaway disponível! Atual: v%currentVersion% → Nova: v%latestVersion% | %url%";
             case "langMsgUpdateUpToDate": return "✅ Giveaway está atualizado (v%currentVersion%).";
@@ -5042,6 +5345,9 @@ public class CPHInline
             case "langMsgClaimed": return "✅ %user% '%prize%' ödülünü onayladı! Tebrikler!";
             case "langMsgClaimTimeout": return "⌛ %user% '%prize%' ödülünü zamanında onaylamadı! Yeni çekim için !giveaway reroll kullanın.";
             case "langMsgClaimTimeoutReroll": return "⌛ %user% '%prize%' ödülünü zamanında onaylamadı! Otomatik yeniden çekim başlıyor...";
+            case "langMsgTemplateNotFound": return "❌ '%template%' şablonu bulunamadı. Mevcut şablonlar: %templates%";
+            case "langMsgTemplateList": return "📋 Çekiliş şablonları: %templates%";
+            case "langMsgNoTemplates": return "ℹ️ Henüz çekiliş şablonu oluşturulmadı. Ayarlar GUI → Sekme 1 → Şablonlar.";
             case "langMsgPermissionDenied": return "❌ %user%, bu komutu kullanma yetkiniz yok! (Sadece Moderatörler/Yayıncı)";
             case "langMsgUpdateAvailable": return "🔔 Giveaway güncellemesi mevcut! Mevcut: v%currentVersion% → Yeni: v%latestVersion% | %url%";
             case "langMsgUpdateUpToDate": return "✅ Giveaway güncel (v%currentVersion%).";
@@ -5102,6 +5408,9 @@ public class CPHInline
             case "langMsgClaimed": return "✅ %user% heeft '%prize%' bevestigd! Gefeliciteerd!";
             case "langMsgClaimTimeout": return "⌛ %user% heeft '%prize%' niet op tijd bevestigd! Gebruik !giveaway reroll.";
             case "langMsgClaimTimeoutReroll": return "⌛ %user% heeft '%prize%' niet op tijd bevestigd! Automatische reroll start...";
+            case "langMsgTemplateNotFound": return "❌ Sjabloon '%template%' niet gevonden. Beschikbaar: %templates%";
+            case "langMsgTemplateList": return "📋 Giveaway-sjablonen: %templates%";
+            case "langMsgNoTemplates": return "ℹ️ Nog geen giveaway-sjablonen ingesteld. Open Instellingen-GUI → Tab 1 → Sjablonen.";
             case "langMsgPermissionDenied": return "❌ %user%, je hebt geen rechten voor dit commando! (Alleen Moderators/Broadcaster)";
             case "langMsgUpdateAvailable": return "🔔 Giveaway-update beschikbaar! Huidig: v%currentVersion% → Nieuw: v%latestVersion% | %url%";
             case "langMsgUpdateUpToDate": return "✅ Giveaway is up-to-date (v%currentVersion%).";
@@ -5162,6 +5471,9 @@ public class CPHInline
             case "langMsgClaimed": return "✅ %user% potwierdził nagrodę '%prize%'! Gratulacje!";
             case "langMsgClaimTimeout": return "⌛ %user% nie potwierdził '%prize%' na czas! Użyj !giveaway reroll.";
             case "langMsgClaimTimeoutReroll": return "⌛ %user% nie potwierdził '%prize%' na czas! Rozpoczynam automatyczne ponowne losowanie...";
+            case "langMsgTemplateNotFound": return "❌ Nie znaleziono szablonu '%template%'. Dostępne: %templates%";
+            case "langMsgTemplateList": return "📋 Szablony giveaway: %templates%";
+            case "langMsgNoTemplates": return "ℹ️ Brak skonfigurowanych szablonów. Otwórz GUI ustawień → Zakładka 1 → Szablony.";
             case "langMsgPermissionDenied": return "❌ %user%, nie masz uprawnień do użycia tej komendy! (Tylko Moderatorzy/Streamer)";
             case "langMsgUpdateAvailable": return "🔔 Dostępna aktualizacja Giveaway! Obecna: v%currentVersion% → Nowa: v%latestVersion% | %url%";
             case "langMsgUpdateUpToDate": return "✅ Giveaway jest aktualny (v%currentVersion%).";
@@ -5178,6 +5490,103 @@ public class CPHInline
     // =========================================================================
     // 13 - ATOMIC JSON SETTINGS PERSISTENCE, 10-BACKUP ROTATION & LEGACY MIGRATION
     // =========================================================================
+    public class GiveawayTemplate
+    {
+        public string Key { get; set; } = "vorlage";
+        public string Prize { get; set; } = "Mystery Prize";
+        public int DurationMin { get; set; } = 5;
+        public string JoinCommand { get; set; } = "";
+        public string ClaimCommand { get; set; } = "";
+        public string CurrencySystem { get; set; } = ""; // "" = Globaler Standard, or uservar / streamelements / none
+        public int TicketCost { get; set; } = 100;
+        public int MinTicketsPerUser { get; set; } = 1;
+        public int MaxTicketsPerUser { get; set; } = 10;
+        public bool AllowTopUp { get; set; } = true;
+        public double SubMultiplier { get; set; } = 2.0;
+        public double VipMultiplier { get; set; } = 1.5;
+        public double FollowerMultiplier { get; set; } = 1.0;
+        public string MultiplierMode { get; set; } = "highest";
+        public bool RequireFollower { get; set; } = false;
+        public int MinFollowDays { get; set; } = 0;
+        public int MinFollowMinutes { get; set; } = 0;
+        public bool RequireSubscriber { get; set; } = false;
+        public bool RequireVip { get; set; } = false;
+        public string RankSystemName { get; set; } = "";
+        public string RequiredRank { get; set; } = "";
+        public bool RequireClaim { get; set; } = true;
+        public int ClaimTimeoutSec { get; set; } = 60;
+        public bool AutoRerollOnClaimTimeout { get; set; } = false;
+        public bool AutoDrawOnClose { get; set; } = true;
+        public string WinnerActionName { get; set; } = "";
+
+        public GiveawayTemplate Clone()
+        {
+            return new GiveawayTemplate
+            {
+                Key = Key,
+                Prize = Prize,
+                DurationMin = DurationMin,
+                JoinCommand = JoinCommand,
+                ClaimCommand = ClaimCommand,
+                CurrencySystem = CurrencySystem,
+                TicketCost = TicketCost,
+                MinTicketsPerUser = MinTicketsPerUser,
+                MaxTicketsPerUser = MaxTicketsPerUser,
+                AllowTopUp = AllowTopUp,
+                SubMultiplier = SubMultiplier,
+                VipMultiplier = VipMultiplier,
+                FollowerMultiplier = FollowerMultiplier,
+                MultiplierMode = MultiplierMode,
+                RequireFollower = RequireFollower,
+                MinFollowDays = MinFollowDays,
+                MinFollowMinutes = MinFollowMinutes,
+                RequireSubscriber = RequireSubscriber,
+                RequireVip = RequireVip,
+                RankSystemName = RankSystemName,
+                RequiredRank = RequiredRank,
+                RequireClaim = RequireClaim,
+                ClaimTimeoutSec = ClaimTimeoutSec,
+                AutoRerollOnClaimTimeout = AutoRerollOnClaimTimeout,
+                AutoDrawOnClose = AutoDrawOnClose,
+                WinnerActionName = WinnerActionName
+            };
+        }
+
+        public static GiveawayTemplate FromSettings(PluginSettings s, string key)
+        {
+            PluginSettings src = s ?? new PluginSettings();
+            return new GiveawayTemplate
+            {
+                Key = key ?? "vorlage",
+                Prize = src.DefaultPrize ?? "Mystery Prize",
+                DurationMin = src.DefaultDurationMin,
+                JoinCommand = "",
+                ClaimCommand = "",
+                CurrencySystem = "",
+                TicketCost = src.TicketCost,
+                MinTicketsPerUser = src.MinTicketsPerUser,
+                MaxTicketsPerUser = src.MaxTicketsPerUser,
+                AllowTopUp = src.AllowTopUp,
+                SubMultiplier = src.SubMultiplier,
+                VipMultiplier = src.VipMultiplier,
+                FollowerMultiplier = src.FollowerMultiplier,
+                MultiplierMode = src.MultiplierMode ?? "highest",
+                RequireFollower = src.RequireFollower,
+                MinFollowDays = src.MinFollowDays,
+                MinFollowMinutes = src.MinFollowMinutes,
+                RequireSubscriber = src.RequireSubscriber,
+                RequireVip = src.RequireVip,
+                RankSystemName = src.RankSystemName ?? "",
+                RequiredRank = src.RequiredRank ?? "",
+                RequireClaim = src.RequireClaim,
+                ClaimTimeoutSec = src.ClaimTimeoutSec,
+                AutoRerollOnClaimTimeout = src.AutoRerollOnClaimTimeout,
+                AutoDrawOnClose = src.AutoDrawOnClose,
+                WinnerActionName = src.WinnerActionName ?? ""
+            };
+        }
+    }
+
     public class PluginSettings
     {
         // 1. General & Timing
@@ -5236,6 +5645,10 @@ public class CPHInline
         public bool UpdateNotifyChat { get; set; } = true;
         public bool DebugMode { get; set; } = false;
 
+        // 7. Giveaway Templates & Default Template
+        public string DefaultTemplateKey { get; set; } = "";
+        public List<GiveawayTemplate> Templates { get; set; } = new List<GiveawayTemplate>();
+
         public static PluginSettings CreateDefaults()
         {
             return new PluginSettings();
@@ -5293,7 +5706,10 @@ public class CPHInline
                 CheckForUpdates = CheckForUpdates,
                 UpdateNotifyChat = UpdateNotifyChat,
                 DebugMode = DebugMode,
-                CustomMessages = new Dictionary<string, string>(StringComparer.Ordinal)
+                CustomMessages = new Dictionary<string, string>(StringComparer.Ordinal),
+
+                DefaultTemplateKey = DefaultTemplateKey,
+                Templates = new List<GiveawayTemplate>()
             };
 
             if (CustomMessages != null)
@@ -5304,8 +5720,89 @@ public class CPHInline
                         copy.CustomMessages[kv.Key] = kv.Value ?? "";
                 }
             }
+            if (Templates != null)
+            {
+                for (int i = 0; i < Templates.Count; i++)
+                {
+                    if (Templates[i] != null)
+                        copy.Templates.Add(Templates[i].Clone());
+                }
+            }
             return copy;
         }
+    }
+
+    private string NormalizeTemplateKey(string raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return "";
+        string cleaned = StripControlChars(raw).Trim().ToLowerInvariant();
+        var sb = new StringBuilder(cleaned.Length);
+        for (int i = 0; i < cleaned.Length; i++)
+        {
+            char c = cleaned[i];
+            if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-')
+            {
+                sb.Append(c);
+            }
+            else if (char.IsWhiteSpace(c))
+            {
+                if (sb.Length > 0 && sb[sb.Length - 1] != '-')
+                    sb.Append('-');
+            }
+        }
+        string key = sb.ToString().Trim('-');
+        if (key.Length > 32) key = key.Substring(0, 32).TrimEnd('-');
+        return SafeTemplateKeyRegex.IsMatch(key) ? key : "";
+    }
+
+    private GiveawayTemplate FindTemplateByKey(PluginSettings settings, string key)
+    {
+        if (settings == null || settings.Templates == null || string.IsNullOrWhiteSpace(key))
+            return null;
+        string norm = NormalizeTemplateKey(key);
+        if (string.IsNullOrEmpty(norm)) return null;
+        for (int i = 0; i < settings.Templates.Count; i++)
+        {
+            GiveawayTemplate t = settings.Templates[i];
+            if (t != null && string.Equals(t.Key, norm, StringComparison.OrdinalIgnoreCase))
+                return t;
+        }
+        return null;
+    }
+
+    private GiveawayTemplate NormalizeTemplate(GiveawayTemplate raw)
+    {
+        if (raw == null) return null;
+        string key = NormalizeTemplateKey(raw.Key);
+        if (string.IsNullOrEmpty(key)) return null;
+
+        GiveawayTemplate t = raw.Clone();
+        t.Key = key;
+        t.Prize = SanitizePrize(t.Prize);
+        t.DurationMin = ClampInt(t.DurationMin, 0, 1440);
+        t.JoinCommand = string.IsNullOrWhiteSpace(t.JoinCommand)
+            ? ""
+            : NormalizeCommandToken(t.JoinCommand, "!join");
+        t.ClaimCommand = string.IsNullOrWhiteSpace(t.ClaimCommand)
+            ? ""
+            : NormalizeCommandToken(t.ClaimCommand, "!claim");
+        t.CurrencySystem = string.IsNullOrWhiteSpace(t.CurrencySystem)
+            ? ""
+            : NormalizeCurrencySystem(t.CurrencySystem);
+        t.TicketCost = t.CurrencySystem == "none" ? 0 : ClampInt(t.TicketCost, 0, 10000000);
+        t.MinTicketsPerUser = ClampInt(t.MinTicketsPerUser, 1, 1000);
+        t.MaxTicketsPerUser = ClampInt(t.MaxTicketsPerUser, t.MinTicketsPerUser, 10000);
+        t.SubMultiplier = ClampDouble(t.SubMultiplier, 1.0, 100.0);
+        t.VipMultiplier = ClampDouble(t.VipMultiplier, 1.0, 100.0);
+        t.FollowerMultiplier = ClampDouble(t.FollowerMultiplier, 1.0, 100.0);
+        t.MultiplierMode = NormalizeMultiplierMode(t.MultiplierMode);
+        t.MinFollowDays = ClampInt(t.MinFollowDays, 0, 10000);
+        t.MinFollowMinutes = ClampInt(t.MinFollowMinutes, 0, 10000000);
+        t.RankSystemName = StripControlChars(t.RankSystemName ?? "").Trim();
+        t.RequiredRank = StripControlChars(t.RequiredRank ?? "").Trim();
+        t.ClaimTimeoutSec = ClampInt(t.ClaimTimeoutSec, 10, 600);
+        t.WinnerActionName = StripControlChars(t.WinnerActionName ?? "").Trim();
+        return t;
     }
 
     private PluginSettings NormalizeSettings(PluginSettings raw)
@@ -5353,6 +5850,22 @@ public class CPHInline
         s.UpdateChannel = NormalizeUpdateChannel(s.UpdateChannel);
         if (s.CustomMessages == null)
             s.CustomMessages = new Dictionary<string, string>(StringComparer.Ordinal);
+
+        var normalizedTemplates = new List<GiveawayTemplate>();
+        var seenTemplateKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (s.Templates != null)
+        {
+            for (int i = 0; i < s.Templates.Count; i++)
+            {
+                GiveawayTemplate nt = NormalizeTemplate(s.Templates[i]);
+                if (nt != null && seenTemplateKeys.Add(nt.Key))
+                    normalizedTemplates.Add(nt);
+            }
+        }
+        s.Templates = normalizedTemplates;
+
+        string defKey = NormalizeTemplateKey(s.DefaultTemplateKey);
+        s.DefaultTemplateKey = (!string.IsNullOrEmpty(defKey) && seenTemplateKeys.Contains(defKey)) ? defKey : "";
 
         return s;
     }
@@ -6597,7 +7110,8 @@ public class CPHInline
         <Border Grid.Row=""0"" Style=""{StaticResource CardStyle}"" Padding=""12,8"">
           <StackPanel Orientation=""Horizontal"">
             <Button x:Name=""Tab1SubBtn0"" Content=""⚙️ Allgemein"" Style=""{StaticResource DarkButton}"" Margin=""0,0,8,0"" Padding=""14,6""/>
-            <Button x:Name=""Tab1SubBtn1"" Content=""🔧 Erweitert (Variablen)"" Style=""{StaticResource DarkButton}"" Padding=""14,6""/>
+            <Button x:Name=""Tab1SubBtn1"" Content=""📋 Vorlagen"" Style=""{StaticResource DarkButton}"" Margin=""0,0,8,0"" Padding=""14,6""/>
+            <Button x:Name=""Tab1SubBtn2"" Content=""🔧 Erweitert (Variablen)"" Style=""{StaticResource DarkButton}"" Padding=""14,6""/>
           </StackPanel>
         </Border>
 
@@ -6614,6 +7128,9 @@ public class CPHInline
             <StackPanel>
               <TextBlock Text=""🎁 ALLGEMEIN, TIMING &amp; OVERLAY"" Style=""{StaticResource CardTitleStyle}""/>
               <Border Height=""1"" Background=""#30303E"" Margin=""0,0,0,10""/>
+
+              <TextBlock Text=""Default-Giveaway (für !giveaway start ohne Parameter)"" Style=""{StaticResource FieldLabelStyle}""/>
+              <ComboBox x:Name=""CmbDefaultTemplate"" Style=""{StaticResource DarkComboBox}"" Height=""32"" Margin=""0,0,0,9""/>
 
               <TextBlock Text=""Standard-Gewinnpreis"" Style=""{StaticResource FieldLabelStyle}""/>
               <TextBox x:Name=""TxtDefaultPrize"" Style=""{StaticResource DarkTextBox}"" Height=""30"" Margin=""0,0,0,9""/>
@@ -6731,8 +7248,210 @@ public class CPHInline
           </Border>
         </ScrollViewer>
       </Grid>
-        <!-- TAB 1 SUBMENÜ 1: ERWEITERT (LIVE-VARIABLEN-EDITOR) -->
+
+        <!-- TAB 1 SUBMENÜ 1: GIVEAWAY-VORLAGEN (TEMPLATES) -->
         <Grid x:Name=""Tab1SubPanel1"" Grid.Row=""2"" Visibility=""Collapsed"">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width=""320""/>
+            <ColumnDefinition Width=""16""/>
+            <ColumnDefinition Width=""*""/>
+          </Grid.ColumnDefinitions>
+
+          <!-- LINKE SPALTE: VORLAGEN-LISTE & AKTIONEN -->
+          <Border Grid.Column=""0"" Style=""{StaticResource CardStyle}"" Padding=""12,10"">
+            <DockPanel LastChildFill=""True"">
+              <StackPanel DockPanel.Dock=""Top"">
+                <TextBlock Text=""📋 GIVEAWAY-VORLAGEN"" Style=""{StaticResource CardTitleStyle}""/>
+                <Border Height=""1"" Background=""#30303E"" Margin=""0,0,0,8""/>
+                <TextBlock Text=""Starten via !giveaway start &lt;key&gt; oder !giveaway start (Default)."" Style=""{StaticResource HintStyle}"" Margin=""0,0,0,8""/>
+              </StackPanel>
+
+              <StackPanel DockPanel.Dock=""Bottom"" Margin=""0,10,0,0"">
+                <Grid Margin=""0,0,0,6"">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width=""*""/> <ColumnDefinition Width=""6""/>
+                    <ColumnDefinition Width=""*""/> <ColumnDefinition Width=""6""/>
+                    <ColumnDefinition Width=""Auto""/>
+                  </Grid.ColumnDefinitions>
+                  <Button x:Name=""BtnTplAdd"" Grid.Column=""0"" Content=""➕ Neu"" Style=""{StaticResource PrimaryButton}"" Padding=""8,6""/>
+                  <Button x:Name=""BtnTplDup"" Grid.Column=""2"" Content=""📋 Kopie"" Style=""{StaticResource DarkButton}"" Padding=""8,6""/>
+                  <Button x:Name=""BtnTplDelete"" Grid.Column=""4"" Content=""🗑️"" Style=""{StaticResource DangerButton}"" Padding=""10,6"" ToolTip=""Ausgewählte Vorlage löschen""/>
+                </Grid>
+                <Grid>
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width=""*""/> <ColumnDefinition Width=""6""/>
+                    <ColumnDefinition Width=""*""/>
+                  </Grid.ColumnDefinitions>
+                  <Button x:Name=""BtnTplSetDefault"" Grid.Column=""0"" Content=""⭐ Als Default"" Style=""{StaticResource AmberButton}"" Padding=""8,6""/>
+                  <Button x:Name=""BtnTplStartNow"" Grid.Column=""2"" Content=""▶ Starten"" Style=""{StaticResource GreenButton}"" Padding=""8,6""/>
+                </Grid>
+              </StackPanel>
+
+              <ListBox x:Name=""ListTemplates"" Background=""#16161D"" BorderBrush=""#323242"" Foreground=""#ECECF4"" FontFamily=""Consolas"" FontSize=""12""/>
+            </DockPanel>
+          </Border>
+
+          <!-- RECHTE SPALTE: VORLAGE BEARBEITEN -->
+          <ScrollViewer Grid.Column=""2"" VerticalScrollBarVisibility=""Auto"" HorizontalScrollBarVisibility=""Disabled"">
+            <Border Style=""{StaticResource CardStyle}"" Margin=""0,0,4,0"">
+              <StackPanel>
+                <TextBlock Text=""✏️ VORLAGE BEARBEITEN"" Style=""{StaticResource CardTitleStyle}""/>
+                <Border Height=""1"" Background=""#30303E"" Margin=""0,0,0,10""/>
+
+                <TextBlock x:Name=""TxtTplEmptyHint"" Text=""Noch keine Vorlage ausgewählt. Klicke links auf '➕ Neu', um eine Giveaway-Vorlage anzulegen (z. B. 'steamkey')."" Style=""{StaticResource HintStyle}"" Margin=""0,6,0,6"" Visibility=""Visible""/>
+
+                <StackPanel x:Name=""PnlTplEditor"" Visibility=""Collapsed"">
+                  <Border Background=""#17171E"" BorderBrush=""#6B3FA0"" BorderThickness=""1"" CornerRadius=""6"" Padding=""10,7"" Margin=""0,0,0,12"">
+                    <TextBlock x:Name=""TxtTplCmdPreview"" Text=""💬 Chat-Befehl: !giveaway start steamkey"" FontFamily=""Consolas"" FontSize=""12"" Foreground=""#C49BFF"" TextWrapping=""Wrap""/>
+                  </Border>
+
+                  <!-- BASIS -->
+                  <Grid Margin=""0,0,0,9"">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width=""*""/> <ColumnDefinition Width=""10""/> <ColumnDefinition Width=""*""/></Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column=""0"">
+                      <TextBlock Text=""Vorlagen-Key (für !giveaway start &lt;key&gt;)"" Style=""{StaticResource FieldLabelStyle}""/>
+                      <TextBox x:Name=""TxtTplKey"" Style=""{StaticResource DarkTextBox}"" Height=""30"" ToolTip=""Nur Buchstaben, Ziffern, - und _ (z. B. steamkey)""/>
+                    </StackPanel>
+                    <StackPanel Grid.Column=""2"">
+                      <TextBlock Text=""Gewinnpreis"" Style=""{StaticResource FieldLabelStyle}""/>
+                      <TextBox x:Name=""TxtTplPrize"" Style=""{StaticResource DarkTextBox}"" Height=""30""/>
+                    </StackPanel>
+                  </Grid>
+
+                  <Grid Margin=""0,0,0,9"">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width=""*""/> <ColumnDefinition Width=""10""/> <ColumnDefinition Width=""*""/></Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column=""0"">
+                      <TextBlock Text=""Dauer (Min., 0 = unbegrenzt)"" Style=""{StaticResource FieldLabelStyle}""/>
+                      <TextBox x:Name=""TxtTplDuration"" Style=""{StaticResource DarkTextBox}"" Height=""30""/>
+                    </StackPanel>
+                    <StackPanel Grid.Column=""2"">
+                      <TextBlock Text=""Währungssystem"" Style=""{StaticResource FieldLabelStyle}""/>
+                      <ComboBox x:Name=""CmbTplCurrency"" Style=""{StaticResource DarkComboBox}"" Height=""32""/>
+                    </StackPanel>
+                  </Grid>
+
+                  <Grid Margin=""0,0,0,9"">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width=""*""/> <ColumnDefinition Width=""10""/> <ColumnDefinition Width=""*""/></Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column=""0"">
+                      <TextBlock Text=""Teilnahme-Befehl (Join)"" Style=""{StaticResource FieldLabelStyle}""/>
+                      <ComboBox x:Name=""CmbTplJoinCmd"" Style=""{StaticResource DarkComboBox}"" Height=""32""/>
+                    </StackPanel>
+                    <StackPanel Grid.Column=""2"">
+                      <TextBlock Text=""Claim-Befehl"" Style=""{StaticResource FieldLabelStyle}""/>
+                      <ComboBox x:Name=""CmbTplClaimCmd"" Style=""{StaticResource DarkComboBox}"" Height=""32""/>
+                    </StackPanel>
+                  </Grid>
+
+                  <!-- TICKETS & MULTIPLIKATOREN -->
+                  <Grid Margin=""0,0,0,9"">
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width=""*""/> <ColumnDefinition Width=""8""/>
+                      <ColumnDefinition Width=""*""/> <ColumnDefinition Width=""8""/>
+                      <ColumnDefinition Width=""*""/>
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column=""0"">
+                      <TextBlock Text=""Ticket-Preis"" Style=""{StaticResource FieldLabelStyle}""/>
+                      <TextBox x:Name=""TxtTplCost"" Style=""{StaticResource DarkTextBox}"" Height=""30""/>
+                    </StackPanel>
+                    <StackPanel Grid.Column=""2"">
+                      <TextBlock Text=""Min. Tickets"" Style=""{StaticResource FieldLabelStyle}""/>
+                      <TextBox x:Name=""TxtTplMinTickets"" Style=""{StaticResource DarkTextBox}"" Height=""30""/>
+                    </StackPanel>
+                    <StackPanel Grid.Column=""4"">
+                      <TextBlock Text=""Max. Tickets"" Style=""{StaticResource FieldLabelStyle}""/>
+                      <TextBox x:Name=""TxtTplMaxTickets"" Style=""{StaticResource DarkTextBox}"" Height=""30""/>
+                    </StackPanel>
+                  </Grid>
+
+                  <CheckBox x:Name=""ChkTplAllowTopUp"" Content=""Nachkauf weiterer Tickets bis zum Maximum erlauben"" Style=""{StaticResource DarkCheckBox}"" Margin=""0,0,0,9""/>
+
+                  <Grid Margin=""0,0,0,9"">
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width=""*""/> <ColumnDefinition Width=""8""/>
+                      <ColumnDefinition Width=""*""/> <ColumnDefinition Width=""8""/>
+                      <ColumnDefinition Width=""*""/> <ColumnDefinition Width=""8""/>
+                      <ColumnDefinition Width=""*""/>
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column=""0"">
+                      <TextBlock Text=""Sub-Faktor"" Style=""{StaticResource FieldLabelStyle}""/>
+                      <TextBox x:Name=""TxtTplSubMult"" Style=""{StaticResource DarkTextBox}"" Height=""30""/>
+                    </StackPanel>
+                    <StackPanel Grid.Column=""2"">
+                      <TextBlock Text=""VIP-Faktor"" Style=""{StaticResource FieldLabelStyle}""/>
+                      <TextBox x:Name=""TxtTplVipMult"" Style=""{StaticResource DarkTextBox}"" Height=""30""/>
+                    </StackPanel>
+                    <StackPanel Grid.Column=""4"">
+                      <TextBlock Text=""Follower-Faktor"" Style=""{StaticResource FieldLabelStyle}""/>
+                      <TextBox x:Name=""TxtTplFolMult"" Style=""{StaticResource DarkTextBox}"" Height=""30""/>
+                    </StackPanel>
+                    <StackPanel Grid.Column=""6"">
+                      <TextBlock Text=""Multi-Modus"" Style=""{StaticResource FieldLabelStyle}""/>
+                      <ComboBox x:Name=""CmbTplMultMode"" Style=""{StaticResource DarkComboBox}"" Height=""32""/>
+                    </StackPanel>
+                  </Grid>
+
+                  <!-- TEILNAHMEKRITERIEN -->
+                  <Border Height=""1"" Background=""#30303E"" Margin=""0,4,0,10""/>
+                  <Grid Margin=""0,0,0,8"">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width=""*""/> <ColumnDefinition Width=""8""/> <ColumnDefinition Width=""*""/> <ColumnDefinition Width=""8""/> <ColumnDefinition Width=""*""/></Grid.ColumnDefinitions>
+                    <CheckBox x:Name=""ChkTplReqFollower"" Grid.Column=""0"" Content=""Nur Follower"" Style=""{StaticResource DarkCheckBox}""/>
+                    <CheckBox x:Name=""ChkTplReqSub"" Grid.Column=""2"" Content=""Subscriber-Only"" Style=""{StaticResource DarkCheckBox}""/>
+                    <CheckBox x:Name=""ChkTplReqVip"" Grid.Column=""4"" Content=""VIP-Only"" Style=""{StaticResource DarkCheckBox}""/>
+                  </Grid>
+
+                  <Grid Margin=""0,0,0,9"">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width=""*""/> <ColumnDefinition Width=""10""/> <ColumnDefinition Width=""*""/></Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column=""0"">
+                      <TextBlock Text=""Min. Follow-Tage"" Style=""{StaticResource FieldLabelStyle}""/>
+                      <TextBox x:Name=""TxtTplMinFollowDays"" Style=""{StaticResource DarkTextBox}"" Height=""30""/>
+                    </StackPanel>
+                    <StackPanel Grid.Column=""2"">
+                      <TextBlock Text=""Zusätzl. Follow-Min."" Style=""{StaticResource FieldLabelStyle}""/>
+                      <TextBox x:Name=""TxtTplMinFollowMin"" Style=""{StaticResource DarkTextBox}"" Height=""30""/>
+                    </StackPanel>
+                  </Grid>
+
+                  <Grid Margin=""0,0,0,9"">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width=""*""/> <ColumnDefinition Width=""10""/> <ColumnDefinition Width=""*""/></Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column=""0"">
+                      <TextBlock Text=""MultiRank-System (optional)"" Style=""{StaticResource FieldLabelStyle}""/>
+                      <ComboBox x:Name=""CmbTplRankSystem"" Style=""{StaticResource DarkComboBox}"" Height=""32""/>
+                    </StackPanel>
+                    <StackPanel Grid.Column=""2"">
+                      <TextBlock Text=""Mindestrang (optional)"" Style=""{StaticResource FieldLabelStyle}""/>
+                      <ComboBox x:Name=""CmbTplReqRank"" Style=""{StaticResource DarkComboBox}"" Height=""32""/>
+                    </StackPanel>
+                  </Grid>
+
+                  <!-- CLAIM & GEWINNER-ACTION -->
+                  <Border Height=""1"" Background=""#30303E"" Margin=""0,4,0,10""/>
+                  <Grid Margin=""0,0,0,8"">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width=""*""/> <ColumnDefinition Width=""10""/> <ColumnDefinition Width=""*""/></Grid.ColumnDefinitions>
+                    <CheckBox x:Name=""ChkTplReqClaim"" Grid.Column=""0"" Content=""Claim erforderlich"" Style=""{StaticResource DarkCheckBox}"" VerticalAlignment=""Center""/>
+                    <StackPanel Grid.Column=""2"">
+                      <TextBlock Text=""Claim-Timeout (Sek.)"" Style=""{StaticResource FieldLabelStyle}""/>
+                      <TextBox x:Name=""TxtTplClaimTimeout"" Style=""{StaticResource DarkTextBox}"" Height=""30""/>
+                    </StackPanel>
+                  </Grid>
+
+                  <Grid Margin=""0,0,0,9"">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width=""*""/> <ColumnDefinition Width=""10""/> <ColumnDefinition Width=""*""/></Grid.ColumnDefinitions>
+                    <CheckBox x:Name=""ChkTplAutoDraw"" Grid.Column=""0"" Content=""Nach Timer automatisch ziehen"" Style=""{StaticResource DarkCheckBox}""/>
+                    <CheckBox x:Name=""ChkTplAutoReroll"" Grid.Column=""2"" Content=""Auto-Reroll bei Claim-Timeout"" Style=""{StaticResource DarkCheckBox}""/>
+                  </Grid>
+
+                  <TextBlock Text=""Gewinner-Action für diese Vorlage (leer = keine Action)"" Style=""{StaticResource FieldLabelStyle}""/>
+                  <TextBox x:Name=""TxtTplWinnerAction"" Style=""{StaticResource DarkTextBox}"" Height=""30"" Margin=""0,0,0,12""/>
+
+                  <Button x:Name=""BtnTplApply"" Content=""✅ Vorlage übernehmen"" Style=""{StaticResource GreenButton}"" HorizontalAlignment=""Right"" Padding=""16,7""/>
+                </StackPanel>
+              </StackPanel>
+            </Border>
+          </ScrollViewer>
+        </Grid>
+
+        <!-- TAB 1 SUBMENÜ 2: ERWEITERT (LIVE-VARIABLEN-EDITOR) -->
+        <Grid x:Name=""Tab1SubPanel2"" Grid.Row=""2"" Visibility=""Collapsed"">
           <Grid.RowDefinitions>
             <RowDefinition Height=""Auto""/>
             <RowDefinition Height=""10""/>
@@ -6945,10 +7664,10 @@ public class CPHInline
               </Grid>
 
               <TextBlock Text=""MultiRank Standard-System (für !giveawayrank)"" Style=""{StaticResource FieldLabelStyle}""/>
-              <TextBox x:Name=""TxtRankSystemName"" Style=""{StaticResource DarkTextBox}"" Height=""30"" Margin=""0,0,0,9""/>
+              <ComboBox x:Name=""CmbRankSystemName"" Style=""{StaticResource DarkComboBox}"" Height=""32"" Margin=""0,0,0,9""/>
 
               <TextBlock Text=""MultiRank Standard-Mindestrang"" Style=""{StaticResource FieldLabelStyle}""/>
-              <TextBox x:Name=""TxtRequiredRank"" Style=""{StaticResource DarkTextBox}"" Height=""30""/>
+              <ComboBox x:Name=""CmbRequiredRank"" Style=""{StaticResource DarkComboBox}"" Height=""32""/>
             </StackPanel>
           </Border>
         </ScrollViewer>
@@ -7158,6 +7877,87 @@ public class CPHInline
         "!giveawayrank"
     };
 
+    protected virtual List<string> LoadMultirankSystems(string currentSystem)
+    {
+        var list = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        try
+        {
+            string raw = CPH.GetGlobalVar<string>("MULTIRANK_knownSystems", true);
+            if (!string.IsNullOrWhiteSpace(raw))
+            {
+                List<string> parsed = JsonConvert.DeserializeObject<List<string>>(raw);
+                if (parsed != null)
+                {
+                    for (int i = 0; i < parsed.Count; i++)
+                    {
+                        string s = StripControlChars(parsed[i] ?? "").Trim();
+                        if (!string.IsNullOrEmpty(s) && seen.Add(s))
+                            list.Add(s);
+                    }
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            DebugLog($"LoadMultirankSystems failed: {SanitizeLogText(ex.Message)}");
+        }
+
+        string cur = StripControlChars(currentSystem ?? "").Trim();
+        if (!string.IsNullOrEmpty(cur) && seen.Add(cur))
+            list.Add(cur);
+
+        list.Sort(StringComparer.OrdinalIgnoreCase);
+        return list;
+    }
+
+    protected virtual List<MultirankEntry> LoadMultirankRanks(string systemName, string currentRank)
+    {
+        var result = new List<MultirankEntry>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        string sys = StripControlChars(systemName ?? "").Trim();
+
+        if (!string.IsNullOrEmpty(sys))
+        {
+            try
+            {
+                string raw = CPH.GetGlobalVar<string>(sys, true);
+                if (!string.IsNullOrWhiteSpace(raw))
+                {
+                    List<MultirankEntry> parsed = JsonConvert.DeserializeObject<List<MultirankEntry>>(raw);
+                    if (parsed != null)
+                    {
+                        for (int i = 0; i < parsed.Count; i++)
+                        {
+                            MultirankEntry e = parsed[i];
+                            if (e == null) continue;
+                            string rName = StripControlChars(e.Rank ?? "").Trim();
+                            if (!string.IsNullOrEmpty(rName) && seen.Add(rName))
+                                result.Add(new MultirankEntry { Rank = rName, Points = e.Points });
+                        }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                DebugLog($"LoadMultirankRanks('{SanitizeLogText(sys)}') failed: {SanitizeLogText(ex.Message)}");
+            }
+        }
+
+        result.Sort(delegate(MultirankEntry a, MultirankEntry b)
+        {
+            int cmp = a.Points.CompareTo(b.Points);
+            return cmp != 0 ? cmp : StringComparer.OrdinalIgnoreCase.Compare(a.Rank, b.Rank);
+        });
+
+        string cur = StripControlChars(currentRank ?? "").Trim();
+        if (!string.IsNullOrEmpty(cur) && seen.Add(cur))
+            result.Add(new MultirankEntry { Rank = cur, Points = -1 });
+
+        return result;
+    }
+
     protected virtual List<string> LoadStreamerBotCommands(
         string currentCmd,
         string defaultCmd,
@@ -7303,6 +8103,7 @@ public class CPHInline
         };
 
         // Tab 1 controls (Giveaway & Tickets)
+        var cmbDefaultTemplate = (ComboBox)win.FindName("CmbDefaultTemplate");
         var txtDefaultPrize = (TextBox)win.FindName("TxtDefaultPrize");
         var txtDefaultDurationMin = (TextBox)win.FindName("TxtDefaultDurationMin");
         var txtDrawDurationMs = (TextBox)win.FindName("TxtDrawDurationMs");
@@ -7356,8 +8157,61 @@ public class CPHInline
         var txtMinFollowMinutes = (TextBox)win.FindName("TxtMinFollowMinutes");
         var chkRequireSub = (CheckBox)win.FindName("ChkRequireSub");
         var chkRequireVip = (CheckBox)win.FindName("ChkRequireVip");
-        var txtRankSystemName = (TextBox)win.FindName("TxtRankSystemName");
-        var txtRequiredRank = (TextBox)win.FindName("TxtRequiredRank");
+        var cmbRankSystemName = (ComboBox)win.FindName("CmbRankSystemName");
+        var cmbRequiredRank = (ComboBox)win.FindName("CmbRequiredRank");
+
+        Action<ComboBox, string, string> bindMultirankRanksCombo = delegate(ComboBox cmbRank, string sysName, string curRank)
+        {
+            cmbRank.Items.Clear();
+            cmbRank.Items.Add(new ComboBoxItem { Content = "(Kein Mindestrang)", Tag = "" });
+            string trimmedSys = (sysName ?? "").Trim();
+            string trimmedRank = (curRank ?? "").Trim();
+            bool hasSys = !string.IsNullOrEmpty(trimmedSys);
+            cmbRank.IsEnabled = hasSys;
+            cmbRank.Opacity = hasSys ? 1.0 : 0.45;
+            int matchIdx = 0;
+            if (hasSys)
+            {
+                List<MultirankEntry> ranks = LoadMultirankRanks(trimmedSys, trimmedRank);
+                for (int ri = 0; ri < ranks.Count; ri++)
+                {
+                    MultirankEntry r = ranks[ri];
+                    string label = r.Points >= 0
+                        ? (r.Rank + " (" + r.Points.ToString(CultureInfo.InvariantCulture) + " Pkt.)")
+                        : (r.Rank + " (manuell)");
+                    cmbRank.Items.Add(new ComboBoxItem { Content = label, Tag = r.Rank });
+                    if (!string.IsNullOrEmpty(trimmedRank) && string.Equals(r.Rank, trimmedRank, StringComparison.OrdinalIgnoreCase))
+                        matchIdx = cmbRank.Items.Count - 1;
+                }
+            }
+            cmbRank.SelectedIndex = matchIdx;
+        };
+
+        Action<ComboBox, ComboBox, string, string> bindMultirankPair = delegate(ComboBox cmbSys, ComboBox cmbRank, string curSys, string curRank)
+        {
+            cmbSys.Items.Clear();
+            cmbSys.Items.Add(new ComboBoxItem { Content = "(Kein MultiRank-System)", Tag = "" });
+            string trimmedSys = (curSys ?? "").Trim();
+            List<string> systems = LoadMultirankSystems(trimmedSys);
+            int sysMatchIdx = 0;
+            for (int si = 0; si < systems.Count; si++)
+            {
+                cmbSys.Items.Add(new ComboBoxItem { Content = systems[si], Tag = systems[si] });
+                if (!string.IsNullOrEmpty(trimmedSys) && string.Equals(systems[si], trimmedSys, StringComparison.OrdinalIgnoreCase))
+                    sysMatchIdx = si + 1;
+            }
+            cmbSys.SelectedIndex = sysMatchIdx;
+            string activeSys = GetSelectedComboTag(cmbSys, "");
+            bindMultirankRanksCombo(cmbRank, activeSys, curRank);
+        };
+
+        bool suppressGlobalRankSysChange = false;
+        cmbRankSystemName.SelectionChanged += delegate
+        {
+            if (suppressGlobalRankSysChange) return;
+            string sys = GetSelectedComboTag(cmbRankSystemName, "");
+            bindMultirankRanksCombo(cmbRequiredRank, sys, "");
+        };
 
         // Tab 3 controls (Sprache & Texte)
         var cmbLang = (ComboBox)win.FindName("CmbLang");
@@ -7436,16 +8290,18 @@ public class CPHInline
         }
         selectTab(0);
 
-        // Tab 1 Sub-Navigation (Allgemein / Erweitert - Live-Variablen-Editor)
+        // Tab 1 Sub-Navigation (Allgemein / Vorlagen / Erweitert - Live-Variablen-Editor)
         var tab1SubBtns = new Button[]
         {
             (Button)win.FindName("Tab1SubBtn0"),
-            (Button)win.FindName("Tab1SubBtn1")
+            (Button)win.FindName("Tab1SubBtn1"),
+            (Button)win.FindName("Tab1SubBtn2")
         };
         var tab1SubPanels = new UIElement[]
         {
             (UIElement)win.FindName("Tab1SubPanel0"),
-            (UIElement)win.FindName("Tab1SubPanel1")
+            (UIElement)win.FindName("Tab1SubPanel1"),
+            (UIElement)win.FindName("Tab1SubPanel2")
         };
 
         var cmbVarCat = (ComboBox)win.FindName("CmbVarCat");
@@ -7576,6 +8432,431 @@ public class CPHInline
             loadSelectedPluginVarIntoEditor();
         };
 
+        // --- Tab 1 Submenü 1: Giveaway-Vorlagen (Templates) ---
+        var listTemplates = (ListBox)win.FindName("ListTemplates");
+        var btnTplAdd = (Button)win.FindName("BtnTplAdd");
+        var btnTplDup = (Button)win.FindName("BtnTplDup");
+        var btnTplDelete = (Button)win.FindName("BtnTplDelete");
+        var btnTplSetDefault = (Button)win.FindName("BtnTplSetDefault");
+        var btnTplStartNow = (Button)win.FindName("BtnTplStartNow");
+        var txtTplEmptyHint = (TextBlock)win.FindName("TxtTplEmptyHint");
+        var pnlTplEditor = (StackPanel)win.FindName("PnlTplEditor");
+        var txtTplCmdPreview = (TextBlock)win.FindName("TxtTplCmdPreview");
+
+        var txtTplKey = (TextBox)win.FindName("TxtTplKey");
+        var txtTplPrize = (TextBox)win.FindName("TxtTplPrize");
+        var txtTplDuration = (TextBox)win.FindName("TxtTplDuration");
+        var cmbTplCurrency = (ComboBox)win.FindName("CmbTplCurrency");
+        var cmbTplJoinCmd = (ComboBox)win.FindName("CmbTplJoinCmd");
+        var cmbTplClaimCmd = (ComboBox)win.FindName("CmbTplClaimCmd");
+        var txtTplCost = (TextBox)win.FindName("TxtTplCost");
+        var txtTplMinTickets = (TextBox)win.FindName("TxtTplMinTickets");
+        var txtTplMaxTickets = (TextBox)win.FindName("TxtTplMaxTickets");
+        var chkTplAllowTopUp = (CheckBox)win.FindName("ChkTplAllowTopUp");
+        var txtTplSubMult = (TextBox)win.FindName("TxtTplSubMult");
+        var txtTplVipMult = (TextBox)win.FindName("TxtTplVipMult");
+        var txtTplFolMult = (TextBox)win.FindName("TxtTplFolMult");
+        var cmbTplMultMode = (ComboBox)win.FindName("CmbTplMultMode");
+        var chkTplReqFollower = (CheckBox)win.FindName("ChkTplReqFollower");
+        var txtTplMinFollowDays = (TextBox)win.FindName("TxtTplMinFollowDays");
+        var txtTplMinFollowMin = (TextBox)win.FindName("TxtTplMinFollowMin");
+        var chkTplReqSub = (CheckBox)win.FindName("ChkTplReqSub");
+        var chkTplReqVip = (CheckBox)win.FindName("ChkTplReqVip");
+        var cmbTplRankSystem = (ComboBox)win.FindName("CmbTplRankSystem");
+        var cmbTplReqRank = (ComboBox)win.FindName("CmbTplReqRank");
+        bool suppressTplRankSysChange = false;
+        cmbTplRankSystem.SelectionChanged += delegate
+        {
+            if (suppressTplRankSysChange) return;
+            string sys = GetSelectedComboTag(cmbTplRankSystem, "");
+            bindMultirankRanksCombo(cmbTplReqRank, sys, "");
+        };
+        var chkTplReqClaim = (CheckBox)win.FindName("ChkTplReqClaim");
+        var txtTplClaimTimeout = (TextBox)win.FindName("TxtTplClaimTimeout");
+        var chkTplAutoDraw = (CheckBox)win.FindName("ChkTplAutoDraw");
+        var chkTplAutoReroll = (CheckBox)win.FindName("ChkTplAutoReroll");
+        var txtTplWinnerAction = (TextBox)win.FindName("TxtTplWinnerAction");
+        var btnTplApply = (Button)win.FindName("BtnTplApply");
+
+        cmbTplCurrency.Items.Add(new ComboBoxItem { Content = "(Globaler Standard)", Tag = "" });
+        cmbTplCurrency.Items.Add(new ComboBoxItem { Content = "📦 User-Variable (uservar)", Tag = "uservar" });
+        cmbTplCurrency.Items.Add(new ComboBoxItem { Content = "☁️ StreamElements (streamelements)", Tag = "streamelements" });
+        cmbTplCurrency.Items.Add(new ComboBoxItem { Content = "🎁 Kostenlos / Ohne Währung (none)", Tag = "none" });
+
+        cmbTplMultMode.Items.Add(new ComboBoxItem { Content = "highest — Höchster", Tag = "highest" });
+        cmbTplMultMode.Items.Add(new ComboBoxItem { Content = "stack — Kombinieren", Tag = "stack" });
+
+        bool suppressTplListEvent = false;
+        bool suppressDefaultTplComboEvent = false;
+        int selectedTplIndex = -1;
+
+        Action<ComboBox, string, string, string[], string[]> bindTemplateCmdCombo = delegate(ComboBox cmb, string currentVal, string defaultVal, string[] fallbacks, string[] extraExcluded)
+        {
+            cmb.Items.Clear();
+            cmb.Items.Add(new ComboBoxItem { Content = "(Globaler Standard)", Tag = "" });
+            string normVal = string.IsNullOrWhiteSpace(currentVal) ? "" : NormalizeCommandToken(currentVal, defaultVal);
+            List<string> available = LoadStreamerBotCommands(string.IsNullOrEmpty(normVal) ? defaultVal : normVal, defaultVal, fallbacks, extraExcluded);
+            int matchIdx = 0;
+            for (int ci = 0; ci < available.Count; ci++)
+            {
+                cmb.Items.Add(new ComboBoxItem { Content = available[ci], Tag = available[ci] });
+                if (!string.IsNullOrEmpty(normVal) && string.Equals(available[ci], normVal, StringComparison.OrdinalIgnoreCase))
+                    matchIdx = ci + 1;
+            }
+            cmb.SelectedIndex = matchIdx;
+        };
+
+        Action updateTplCmdPreview = delegate
+        {
+            string k = NormalizeTemplateKey(txtTplKey.Text);
+            if (string.IsNullOrEmpty(k)) k = "<key>";
+            bool isDef = !string.IsNullOrEmpty(working.DefaultTemplateKey)
+                && string.Equals(working.DefaultTemplateKey, k, StringComparison.OrdinalIgnoreCase);
+            txtTplCmdPreview.Text = isDef
+                ? ("💬 Chat-Befehl: !giveaway start " + k + "   oder   !giveaway start  (⭐ Default-Giveaway)")
+                : ("💬 Chat-Befehl: !giveaway start " + k);
+        };
+
+        Action updateTplFollowerFields = delegate
+        {
+            bool enabled = chkTplReqFollower.IsChecked == true;
+            txtTplMinFollowDays.IsEnabled = enabled;
+            txtTplMinFollowMin.IsEnabled = enabled;
+            txtTplMinFollowDays.Opacity = enabled ? 1.0 : 0.45;
+            txtTplMinFollowMin.Opacity = enabled ? 1.0 : 0.45;
+        };
+
+        Action refreshDefaultTemplateCombo = delegate
+        {
+            suppressDefaultTplComboEvent = true;
+            cmbDefaultTemplate.Items.Clear();
+            cmbDefaultTemplate.Items.Add(new ComboBoxItem { Content = "(Globale Standardwerte — kein Default-Template)", Tag = "" });
+            int selIdx = 0;
+            if (working.Templates != null)
+            {
+                for (int i = 0; i < working.Templates.Count; i++)
+                {
+                    GiveawayTemplate t = working.Templates[i];
+                    if (t == null || string.IsNullOrEmpty(t.Key)) continue;
+                    cmbDefaultTemplate.Items.Add(new ComboBoxItem
+                    {
+                        Content = "⭐ " + t.Key + " — " + (t.Prize ?? "Mystery Prize"),
+                        Tag = t.Key
+                    });
+                    if (!string.IsNullOrEmpty(working.DefaultTemplateKey) &&
+                        string.Equals(working.DefaultTemplateKey, t.Key, StringComparison.OrdinalIgnoreCase))
+                    {
+                        selIdx = cmbDefaultTemplate.Items.Count - 1;
+                    }
+                }
+            }
+            cmbDefaultTemplate.SelectedIndex = selIdx;
+            suppressDefaultTplComboEvent = false;
+        };
+
+        Action<int> loadTemplateIntoEditor = delegate(int idx)
+        {
+            selectedTplIndex = idx;
+            bool hasSelection = (working.Templates != null && idx >= 0 && idx < working.Templates.Count);
+            txtTplEmptyHint.Visibility = hasSelection ? Visibility.Collapsed : Visibility.Visible;
+            pnlTplEditor.Visibility = hasSelection ? Visibility.Visible : Visibility.Collapsed;
+            btnTplDup.IsEnabled = hasSelection;
+            btnTplDelete.IsEnabled = hasSelection;
+            btnTplSetDefault.IsEnabled = hasSelection;
+            btnTplStartNow.IsEnabled = hasSelection;
+
+            if (!hasSelection) return;
+
+            GiveawayTemplate t = working.Templates[idx];
+            txtTplKey.Text = t.Key ?? "";
+            txtTplPrize.Text = t.Prize ?? "Mystery Prize";
+            txtTplDuration.Text = t.DurationMin.ToString(CultureInfo.InvariantCulture);
+            SelectComboByTag(cmbTplCurrency, t.CurrencySystem ?? "");
+            bindTemplateCmdCombo(cmbTplJoinCmd, t.JoinCommand, "!join", new string[] { "!join", "!enter" }, new string[] { "!claim" });
+            bindTemplateCmdCombo(cmbTplClaimCmd, t.ClaimCommand, "!claim", new string[] { "!claim" }, new string[] { "!join", "!enter" });
+            txtTplCost.Text = t.TicketCost.ToString(CultureInfo.InvariantCulture);
+            txtTplMinTickets.Text = t.MinTicketsPerUser.ToString(CultureInfo.InvariantCulture);
+            txtTplMaxTickets.Text = t.MaxTicketsPerUser.ToString(CultureInfo.InvariantCulture);
+            chkTplAllowTopUp.IsChecked = t.AllowTopUp;
+            txtTplSubMult.Text = t.SubMultiplier.ToString("0.##", CultureInfo.InvariantCulture);
+            txtTplVipMult.Text = t.VipMultiplier.ToString("0.##", CultureInfo.InvariantCulture);
+            txtTplFolMult.Text = t.FollowerMultiplier.ToString("0.##", CultureInfo.InvariantCulture);
+            SelectComboByTag(cmbTplMultMode, NormalizeMultiplierMode(t.MultiplierMode));
+            chkTplReqFollower.IsChecked = t.RequireFollower;
+            txtTplMinFollowDays.Text = t.MinFollowDays.ToString(CultureInfo.InvariantCulture);
+            txtTplMinFollowMin.Text = t.MinFollowMinutes.ToString(CultureInfo.InvariantCulture);
+            updateTplFollowerFields();
+            chkTplReqSub.IsChecked = t.RequireSubscriber;
+            chkTplReqVip.IsChecked = t.RequireVip;
+            suppressTplRankSysChange = true;
+            bindMultirankPair(cmbTplRankSystem, cmbTplReqRank, t.RankSystemName ?? "", t.RequiredRank ?? "");
+            suppressTplRankSysChange = false;
+            chkTplReqClaim.IsChecked = t.RequireClaim;
+            txtTplClaimTimeout.Text = t.ClaimTimeoutSec.ToString(CultureInfo.InvariantCulture);
+            chkTplAutoDraw.IsChecked = t.AutoDrawOnClose;
+            chkTplAutoReroll.IsChecked = t.AutoRerollOnClaimTimeout;
+            txtTplWinnerAction.Text = t.WinnerActionName ?? "";
+
+            bool isDef = !string.IsNullOrEmpty(working.DefaultTemplateKey)
+                && string.Equals(working.DefaultTemplateKey, t.Key, StringComparison.OrdinalIgnoreCase);
+            btnTplSetDefault.Content = isDef ? "✖ Default entfernen" : "⭐ Als Default";
+            updateTplCmdPreview();
+        };
+
+        Action<int> refreshTemplatesList = delegate(int selectIndex)
+        {
+            suppressTplListEvent = true;
+            listTemplates.Items.Clear();
+            if (working.Templates == null)
+                working.Templates = new List<GiveawayTemplate>();
+
+            for (int i = 0; i < working.Templates.Count; i++)
+            {
+                GiveawayTemplate t = working.Templates[i];
+                if (t == null) continue;
+                bool isDef = !string.IsNullOrEmpty(working.DefaultTemplateKey)
+                    && string.Equals(working.DefaultTemplateKey, t.Key, StringComparison.OrdinalIgnoreCase);
+                string star = isDef ? "⭐ " : "   ";
+                string costStr = (t.CurrencySystem == "none" || t.TicketCost <= 0) ? "Free" : t.TicketCost.ToString(CultureInfo.InvariantCulture);
+                string durStr = t.DurationMin > 0 ? (t.DurationMin.ToString(CultureInfo.InvariantCulture) + "m") : "∞";
+                listTemplates.Items.Add(star + t.Key + "  —  " + (t.Prize ?? "") + " (" + costStr + " / " + durStr + ")");
+            }
+
+            int clampedIdx = (working.Templates.Count == 0)
+                ? -1
+                : Math.Max(0, Math.Min(selectIndex < 0 ? 0 : selectIndex, working.Templates.Count - 1));
+            listTemplates.SelectedIndex = clampedIdx;
+            suppressTplListEvent = false;
+            refreshDefaultTemplateCombo();
+            loadTemplateIntoEditor(clampedIdx);
+        };
+
+        Func<bool, bool> applyEditorToSelectedTemplate = delegate(bool showErrors)
+        {
+            if (working.Templates == null || selectedTplIndex < 0 || selectedTplIndex >= working.Templates.Count)
+                return true;
+
+            string newKey = NormalizeTemplateKey(txtTplKey.Text);
+            if (string.IsNullOrEmpty(newKey))
+            {
+                if (showErrors) MessageBox.Show(win, "Ungültiger Vorlagen-Key. Erlaubt sind Buchstaben, Ziffern, '-' und '_' (1–32 Zeichen, z. B. steamkey).", "Eingabefehler", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return false;
+            }
+            for (int i = 0; i < working.Templates.Count; i++)
+            {
+                if (i != selectedTplIndex && string.Equals(working.Templates[i].Key, newKey, StringComparison.OrdinalIgnoreCase))
+                {
+                    if (showErrors) MessageBox.Show(win, "Eine Vorlage mit dem Key '" + newKey + "' existiert bereits.", "Doppelter Key", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return false;
+                }
+            }
+            if (!int.TryParse(txtTplDuration.Text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int tDur) || tDur < 0 || tDur > 1440)
+            {
+                if (showErrors) MessageBox.Show(win, "Ungültige Vorlagen-Dauer (0 bis 1440 Minuten).", "Eingabefehler", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return false;
+            }
+            if (!int.TryParse(txtTplCost.Text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int tCost) || tCost < 0 || tCost > 10000000)
+            {
+                if (showErrors) MessageBox.Show(win, "Ungültiger Vorlagen-Ticket-Preis (0 bis 10000000).", "Eingabefehler", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return false;
+            }
+            if (!int.TryParse(txtTplMinTickets.Text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int tMin) || tMin < 1 || tMin > 1000 ||
+                !int.TryParse(txtTplMaxTickets.Text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int tMax) || tMax < tMin || tMax > 10000)
+            {
+                if (showErrors) MessageBox.Show(win, "Ungültige Min./Max. Tickets in der Vorlage.", "Eingabefehler", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return false;
+            }
+            if (!TryParseInvariantDouble(txtTplSubMult.Text, out double tSub) || tSub < 1.0 || tSub > 100.0 ||
+                !TryParseInvariantDouble(txtTplVipMult.Text, out double tVip) || tVip < 1.0 || tVip > 100.0 ||
+                !TryParseInvariantDouble(txtTplFolMult.Text, out double tFol) || tFol < 1.0 || tFol > 100.0)
+            {
+                if (showErrors) MessageBox.Show(win, "Ungültiger Multiplikator in der Vorlage (1.0 bis 100.0).", "Eingabefehler", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return false;
+            }
+            if (!int.TryParse(txtTplMinFollowDays.Text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int tFolDays) || tFolDays < 0 || tFolDays > 10000 ||
+                !int.TryParse(txtTplMinFollowMin.Text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int tFolMin) || tFolMin < 0 || tFolMin > 10000000)
+            {
+                if (showErrors) MessageBox.Show(win, "Ungültige Follow-Mindestdauer in der Vorlage.", "Eingabefehler", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return false;
+            }
+            if (!int.TryParse(txtTplClaimTimeout.Text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int tClaimSec) || tClaimSec < 10 || tClaimSec > 600)
+            {
+                if (showErrors) MessageBox.Show(win, "Ungültiges Claim-Timeout in der Vorlage (10 bis 600 Sekunden).", "Eingabefehler", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return false;
+            }
+
+            GiveawayTemplate target = working.Templates[selectedTplIndex];
+            string oldKey = target.Key ?? "";
+            bool wasDefault = !string.IsNullOrEmpty(working.DefaultTemplateKey) &&
+                string.Equals(working.DefaultTemplateKey, oldKey, StringComparison.OrdinalIgnoreCase);
+
+            target.Key = newKey;
+            target.Prize = SanitizePrize(txtTplPrize.Text);
+            target.DurationMin = tDur;
+            target.CurrencySystem = GetSelectedComboTag(cmbTplCurrency, "");
+            target.JoinCommand = GetSelectedComboTag(cmbTplJoinCmd, "");
+            target.ClaimCommand = GetSelectedComboTag(cmbTplClaimCmd, "");
+            target.TicketCost = target.CurrencySystem == "none" ? 0 : tCost;
+            target.MinTicketsPerUser = tMin;
+            target.MaxTicketsPerUser = tMax;
+            target.AllowTopUp = chkTplAllowTopUp.IsChecked == true;
+            target.SubMultiplier = tSub;
+            target.VipMultiplier = tVip;
+            target.FollowerMultiplier = tFol;
+            target.MultiplierMode = GetSelectedComboTag(cmbTplMultMode, "highest");
+            target.RequireFollower = chkTplReqFollower.IsChecked == true;
+            target.MinFollowDays = tFolDays;
+            target.MinFollowMinutes = tFolMin;
+            target.RequireSubscriber = chkTplReqSub.IsChecked == true;
+            target.RequireVip = chkTplReqVip.IsChecked == true;
+            target.RankSystemName = GetSelectedComboTag(cmbTplRankSystem, "");
+            target.RequiredRank = string.IsNullOrEmpty(target.RankSystemName) ? "" : GetSelectedComboTag(cmbTplReqRank, "");
+            target.RequireClaim = chkTplReqClaim.IsChecked == true;
+            target.ClaimTimeoutSec = tClaimSec;
+            target.AutoDrawOnClose = chkTplAutoDraw.IsChecked == true;
+            target.AutoRerollOnClaimTimeout = chkTplAutoReroll.IsChecked == true;
+            target.WinnerActionName = StripControlChars(txtTplWinnerAction.Text ?? "").Trim();
+
+            if (wasDefault)
+                working.DefaultTemplateKey = newKey;
+
+            return true;
+        };
+
+        chkTplReqFollower.Checked += delegate { updateTplFollowerFields(); };
+        chkTplReqFollower.Unchecked += delegate { updateTplFollowerFields(); };
+        txtTplKey.TextChanged += delegate { updateTplCmdPreview(); };
+
+        cmbDefaultTemplate.SelectionChanged += delegate
+        {
+            if (suppressDefaultTplComboEvent) return;
+            working.DefaultTemplateKey = GetSelectedComboTag(cmbDefaultTemplate, "");
+            refreshTemplatesList(selectedTplIndex);
+            setStatus(string.IsNullOrEmpty(working.DefaultTemplateKey)
+                ? "Default-Giveaway auf globale Standardwerte gesetzt (zum Übernehmen speichern)."
+                : ("⭐ Default-Giveaway gesetzt: " + working.DefaultTemplateKey + " (zum Übernehmen speichern)."), brush(245, 158, 11));
+        };
+
+        listTemplates.SelectionChanged += delegate
+        {
+            if (suppressTplListEvent) return;
+            int nextIdx = listTemplates.SelectedIndex;
+            if (nextIdx == selectedTplIndex) return;
+            if (selectedTplIndex >= 0 && selectedTplIndex < working.Templates.Count)
+            {
+                applyEditorToSelectedTemplate(false);
+            }
+            loadTemplateIntoEditor(nextIdx);
+        };
+
+        btnTplAdd.Click += delegate
+        {
+            if (selectedTplIndex >= 0 && selectedTplIndex < working.Templates.Count)
+                applyEditorToSelectedTemplate(false);
+
+            int num = 1;
+            string candidate = "vorlage1";
+            while (FindTemplateByKey(working, candidate) != null)
+            {
+                num++;
+                candidate = "vorlage" + num.ToString(CultureInfo.InvariantCulture);
+            }
+            GiveawayTemplate created = GiveawayTemplate.FromSettings(working, candidate);
+            working.Templates.Add(created);
+            refreshTemplatesList(working.Templates.Count - 1);
+            txtTplKey.Focus();
+            txtTplKey.SelectAll();
+            setStatus("➕ Neue Vorlage '" + candidate + "' angelegt — bearbeiten und 'Speichern' klicken.", brush(34, 197, 94));
+        };
+
+        btnTplDup.Click += delegate
+        {
+            if (selectedTplIndex < 0 || selectedTplIndex >= working.Templates.Count) return;
+            if (!applyEditorToSelectedTemplate(true)) return;
+            GiveawayTemplate src = working.Templates[selectedTplIndex];
+            string baseKey = src.Key;
+            int num = 2;
+            string candidate = NormalizeTemplateKey(baseKey + "-" + num.ToString(CultureInfo.InvariantCulture));
+            while (string.IsNullOrEmpty(candidate) || FindTemplateByKey(working, candidate) != null)
+            {
+                num++;
+                candidate = NormalizeTemplateKey("vorlage" + num.ToString(CultureInfo.InvariantCulture));
+            }
+            GiveawayTemplate copy = src.Clone();
+            copy.Key = candidate;
+            working.Templates.Add(copy);
+            refreshTemplatesList(working.Templates.Count - 1);
+            setStatus("📋 Vorlage dupliziert als '" + candidate + "'.", brush(34, 197, 94));
+        };
+
+        btnTplDelete.Click += delegate
+        {
+            if (selectedTplIndex < 0 || selectedTplIndex >= working.Templates.Count) return;
+            GiveawayTemplate t = working.Templates[selectedTplIndex];
+            if (MessageBox.Show(win, "Vorlage '" + t.Key + "' wirklich löschen?", "Vorlage löschen", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+                return;
+            bool wasDef = !string.IsNullOrEmpty(working.DefaultTemplateKey) &&
+                string.Equals(working.DefaultTemplateKey, t.Key, StringComparison.OrdinalIgnoreCase);
+            working.Templates.RemoveAt(selectedTplIndex);
+            if (wasDef) working.DefaultTemplateKey = "";
+            refreshTemplatesList(Math.Min(selectedTplIndex, working.Templates.Count - 1));
+            setStatus("🗑️ Vorlage '" + t.Key + "' entfernt (zum Übernehmen speichern).", brush(245, 158, 11));
+        };
+
+        btnTplSetDefault.Click += delegate
+        {
+            if (selectedTplIndex < 0 || selectedTplIndex >= working.Templates.Count) return;
+            if (!applyEditorToSelectedTemplate(true)) return;
+            GiveawayTemplate t = working.Templates[selectedTplIndex];
+            bool isDef = !string.IsNullOrEmpty(working.DefaultTemplateKey) &&
+                string.Equals(working.DefaultTemplateKey, t.Key, StringComparison.OrdinalIgnoreCase);
+            working.DefaultTemplateKey = isDef ? "" : t.Key;
+            refreshTemplatesList(selectedTplIndex);
+            setStatus(string.IsNullOrEmpty(working.DefaultTemplateKey)
+                ? "Default-Giveaway entfernt (!giveaway start nutzt globale Standardwerte)."
+                : ("⭐ '" + t.Key + "' als Default-Giveaway gesetzt (!giveaway start)."), brush(34, 197, 94));
+        };
+
+        btnTplApply.Click += delegate
+        {
+            if (!applyEditorToSelectedTemplate(true)) return;
+            int keepIdx = selectedTplIndex;
+            refreshTemplatesList(keepIdx);
+            setStatus("✅ Vorlage '" + working.Templates[keepIdx].Key + "' übernommen — zum dauerhaften Speichern unten '💾 Speichern' klicken.", brush(34, 197, 94));
+        };
+
+        btnTplStartNow.Click += delegate
+        {
+            if (selectedTplIndex < 0 || selectedTplIndex >= working.Templates.Count) return;
+            if (!applyEditorToSelectedTemplate(true)) return;
+            GiveawayTemplate tplToStart = working.Templates[selectedTplIndex].Clone();
+            PluginSettings snapSettings = working.Clone();
+            string runLang = NormalizeLanguage(snapSettings.Language);
+            btnTplStartNow.IsEnabled = false;
+            setStatus("▶ Starte Vorlage '" + tplToStart.Key + "'...", brush(245, 158, 11));
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                try
+                {
+                    OpenGiveawayFromTemplate(runLang, snapSettings, tplToStart, null, null, null);
+                }
+                catch (Exception ex)
+                {
+                    CPH.LogError($"{LogTag} Error starting template '{SanitizeLogText(tplToStart.Key)}' from GUI: {SanitizeLogText(ex.Message)}");
+                }
+                if (isWindowClosed) return;
+                try
+                {
+                    win.Dispatcher.Invoke(new Action(delegate
+                    {
+                        btnTplStartNow.IsEnabled = (selectedTplIndex >= 0 && selectedTplIndex < working.Templates.Count);
+                        setStatus("▶ Vorlage '" + tplToStart.Key + "' gestartet!", brush(34, 197, 94));
+                    }));
+                }
+                catch { }
+            });
+        };
+
         Action<int> selectTab1Sub = delegate(int idx)
         {
             for (int i = 0; i < tab1SubPanels.Length; i++)
@@ -7586,10 +8867,12 @@ public class CPHInline
                 tab1SubBtns[i].BorderBrush = active ? tab1Brush(145, 70, 255) : tab1Brush(66, 66, 86);
                 tab1SubBtns[i].Foreground = active ? tab1Brush(215, 194, 255) : tab1Brush(220, 220, 235);
             }
-            if (idx == 1) refreshPluginVarsList(true);
+            if (idx == 1) refreshTemplatesList(selectedTplIndex);
+            if (idx == 2) refreshPluginVarsList(true);
         };
         tab1SubBtns[0].Click += delegate { selectTab1Sub(0); };
         tab1SubBtns[1].Click += delegate { selectTab1Sub(1); };
+        tab1SubBtns[2].Click += delegate { selectTab1Sub(2); };
         selectTab1Sub(0);
 
         cmbVarCat.SelectionChanged += delegate { if (!suppressPluginVarCatChange) refreshPluginVarsList(false); };
@@ -8031,8 +9314,9 @@ public class CPHInline
             updateFollowerFields();
             chkRequireSub.IsChecked = s.RequireSubscriber;
             chkRequireVip.IsChecked = s.RequireVip;
-            txtRankSystemName.Text = s.RankSystemName ?? "";
-            txtRequiredRank.Text = s.RequiredRank ?? "";
+            suppressGlobalRankSysChange = true;
+            bindMultirankPair(cmbRankSystemName, cmbRequiredRank, s.RankSystemName ?? "", s.RequiredRank ?? "");
+            suppressGlobalRankSysChange = false;
 
             // Tab 3, 4, 5
             cmbLang.SelectedItem = NormalizeLanguage(s.Language);
@@ -8046,6 +9330,7 @@ public class CPHInline
             chkNotifyChat.IsChecked = s.UpdateNotifyChat;
             txtUpdBannerVer.Text = $"v{ScriptVersion} ({s.UpdateChannel.ToUpperInvariant()})";
             chkDebug.IsChecked = s.DebugMode;
+            refreshTemplatesList(s.Templates != null && s.Templates.Count > 0 ? 0 : -1);
             refreshLiveStatus();
         };
 
@@ -8068,6 +9353,7 @@ public class CPHInline
             "%added%", "%maxTickets%", "%duration%", "%multiplier%", "%chance%",
             "%balance%", "%participants%", "%time%", "%claimCommand%", "%seconds%",
             "%rank%", "%system%", "%needed%", "%points%", "%target%", "%refunded%",
+            "%template%", "%templates%",
             "%currentVersion%", "%latestVersion%", "%filePath%", "%url%"
         };
         foreach (string ph in placeholders)
@@ -8133,6 +9419,8 @@ public class CPHInline
                 .Replace("%points%", "420")
                 .Replace("%requiredPoints%", "500")
                 .Replace("%needed%", "80")
+                .Replace("%template%", "steamkey")
+                .Replace("%templates%", "steamkey [Default], sub-special")
                 .Replace("%currentVersion%", ScriptVersion)
                 .Replace("%latestVersion%", "2.1.0")
                 .Replace("%filePath%", @".\Streamer.bot\plugins\sbot_giveaway\updates\2.1.0\update.sb")
@@ -8653,6 +9941,14 @@ public class CPHInline
                 return;
             }
 
+            // Auto-apply active template editor (if a template is selected) so no edits are lost on Save
+            if (selectedTplIndex >= 0 && working.Templates != null && selectedTplIndex < working.Templates.Count)
+            {
+                if (!applyEditorToSelectedTemplate(true))
+                    return;
+            }
+            working.DefaultTemplateKey = GetSelectedComboTag(cmbDefaultTemplate, working.DefaultTemplateKey ?? "");
+
             // Tab 1
             working.DefaultPrize = txtDefaultPrize.Text;
             working.DefaultDurationMin = durMin;
@@ -8694,8 +9990,8 @@ public class CPHInline
             working.MinFollowMinutes = folMins;
             working.RequireSubscriber = chkRequireSub.IsChecked == true;
             working.RequireVip = chkRequireVip.IsChecked == true;
-            working.RankSystemName = txtRankSystemName.Text;
-            working.RequiredRank = txtRequiredRank.Text;
+            working.RankSystemName = GetSelectedComboTag(cmbRankSystemName, "");
+            working.RequiredRank = string.IsNullOrEmpty(working.RankSystemName) ? "" : GetSelectedComboTag(cmbRequiredRank, "");
 
             // Tabs 3, 4, 5
             working.Language = cmbLang.SelectedItem != null ? NormalizeLanguage(cmbLang.SelectedItem.ToString()) : "de";

@@ -254,7 +254,7 @@ public class CPHInline
     // =========================================================================
     // STATE DATA MODELS (SERIALIZED TO GIVEAWAY_state_json)
     // =========================================================================
-    private class MultirankEntry
+    public class MultirankEntry
     {
         public string Rank { get; set; }
         public int Points { get; set; }
@@ -7415,11 +7415,11 @@ public class CPHInline
                     <Grid.ColumnDefinitions><ColumnDefinition Width=""*""/> <ColumnDefinition Width=""10""/> <ColumnDefinition Width=""*""/></Grid.ColumnDefinitions>
                     <StackPanel Grid.Column=""0"">
                       <TextBlock Text=""MultiRank-System (optional)"" Style=""{StaticResource FieldLabelStyle}""/>
-                      <TextBox x:Name=""TxtTplRankSystem"" Style=""{StaticResource DarkTextBox}"" Height=""30""/>
+                      <ComboBox x:Name=""CmbTplRankSystem"" Style=""{StaticResource DarkComboBox}"" Height=""32""/>
                     </StackPanel>
                     <StackPanel Grid.Column=""2"">
                       <TextBlock Text=""Mindestrang (optional)"" Style=""{StaticResource FieldLabelStyle}""/>
-                      <TextBox x:Name=""TxtTplReqRank"" Style=""{StaticResource DarkTextBox}"" Height=""30""/>
+                      <ComboBox x:Name=""CmbTplReqRank"" Style=""{StaticResource DarkComboBox}"" Height=""32""/>
                     </StackPanel>
                   </Grid>
 
@@ -7664,10 +7664,10 @@ public class CPHInline
               </Grid>
 
               <TextBlock Text=""MultiRank Standard-System (für !giveawayrank)"" Style=""{StaticResource FieldLabelStyle}""/>
-              <TextBox x:Name=""TxtRankSystemName"" Style=""{StaticResource DarkTextBox}"" Height=""30"" Margin=""0,0,0,9""/>
+              <ComboBox x:Name=""CmbRankSystemName"" Style=""{StaticResource DarkComboBox}"" Height=""32"" Margin=""0,0,0,9""/>
 
               <TextBlock Text=""MultiRank Standard-Mindestrang"" Style=""{StaticResource FieldLabelStyle}""/>
-              <TextBox x:Name=""TxtRequiredRank"" Style=""{StaticResource DarkTextBox}"" Height=""30""/>
+              <ComboBox x:Name=""CmbRequiredRank"" Style=""{StaticResource DarkComboBox}"" Height=""32""/>
             </StackPanel>
           </Border>
         </ScrollViewer>
@@ -7877,6 +7877,87 @@ public class CPHInline
         "!giveawayrank"
     };
 
+    protected virtual List<string> LoadMultirankSystems(string currentSystem)
+    {
+        var list = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        try
+        {
+            string raw = CPH.GetGlobalVar<string>("MULTIRANK_knownSystems", true);
+            if (!string.IsNullOrWhiteSpace(raw))
+            {
+                List<string> parsed = JsonConvert.DeserializeObject<List<string>>(raw);
+                if (parsed != null)
+                {
+                    for (int i = 0; i < parsed.Count; i++)
+                    {
+                        string s = StripControlChars(parsed[i] ?? "").Trim();
+                        if (!string.IsNullOrEmpty(s) && seen.Add(s))
+                            list.Add(s);
+                    }
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            DebugLog($"LoadMultirankSystems failed: {SanitizeLogText(ex.Message)}");
+        }
+
+        string cur = StripControlChars(currentSystem ?? "").Trim();
+        if (!string.IsNullOrEmpty(cur) && seen.Add(cur))
+            list.Add(cur);
+
+        list.Sort(StringComparer.OrdinalIgnoreCase);
+        return list;
+    }
+
+    protected virtual List<MultirankEntry> LoadMultirankRanks(string systemName, string currentRank)
+    {
+        var result = new List<MultirankEntry>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        string sys = StripControlChars(systemName ?? "").Trim();
+
+        if (!string.IsNullOrEmpty(sys))
+        {
+            try
+            {
+                string raw = CPH.GetGlobalVar<string>(sys, true);
+                if (!string.IsNullOrWhiteSpace(raw))
+                {
+                    List<MultirankEntry> parsed = JsonConvert.DeserializeObject<List<MultirankEntry>>(raw);
+                    if (parsed != null)
+                    {
+                        for (int i = 0; i < parsed.Count; i++)
+                        {
+                            MultirankEntry e = parsed[i];
+                            if (e == null) continue;
+                            string rName = StripControlChars(e.Rank ?? "").Trim();
+                            if (!string.IsNullOrEmpty(rName) && seen.Add(rName))
+                                result.Add(new MultirankEntry { Rank = rName, Points = e.Points });
+                        }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                DebugLog($"LoadMultirankRanks('{SanitizeLogText(sys)}') failed: {SanitizeLogText(ex.Message)}");
+            }
+        }
+
+        result.Sort(delegate(MultirankEntry a, MultirankEntry b)
+        {
+            int cmp = a.Points.CompareTo(b.Points);
+            return cmp != 0 ? cmp : StringComparer.OrdinalIgnoreCase.Compare(a.Rank, b.Rank);
+        });
+
+        string cur = StripControlChars(currentRank ?? "").Trim();
+        if (!string.IsNullOrEmpty(cur) && seen.Add(cur))
+            result.Add(new MultirankEntry { Rank = cur, Points = -1 });
+
+        return result;
+    }
+
     protected virtual List<string> LoadStreamerBotCommands(
         string currentCmd,
         string defaultCmd,
@@ -8076,8 +8157,61 @@ public class CPHInline
         var txtMinFollowMinutes = (TextBox)win.FindName("TxtMinFollowMinutes");
         var chkRequireSub = (CheckBox)win.FindName("ChkRequireSub");
         var chkRequireVip = (CheckBox)win.FindName("ChkRequireVip");
-        var txtRankSystemName = (TextBox)win.FindName("TxtRankSystemName");
-        var txtRequiredRank = (TextBox)win.FindName("TxtRequiredRank");
+        var cmbRankSystemName = (ComboBox)win.FindName("CmbRankSystemName");
+        var cmbRequiredRank = (ComboBox)win.FindName("CmbRequiredRank");
+
+        Action<ComboBox, string, string> bindMultirankRanksCombo = delegate(ComboBox cmbRank, string sysName, string curRank)
+        {
+            cmbRank.Items.Clear();
+            cmbRank.Items.Add(new ComboBoxItem { Content = "(Kein Mindestrang)", Tag = "" });
+            string trimmedSys = (sysName ?? "").Trim();
+            string trimmedRank = (curRank ?? "").Trim();
+            bool hasSys = !string.IsNullOrEmpty(trimmedSys);
+            cmbRank.IsEnabled = hasSys;
+            cmbRank.Opacity = hasSys ? 1.0 : 0.45;
+            int matchIdx = 0;
+            if (hasSys)
+            {
+                List<MultirankEntry> ranks = LoadMultirankRanks(trimmedSys, trimmedRank);
+                for (int ri = 0; ri < ranks.Count; ri++)
+                {
+                    MultirankEntry r = ranks[ri];
+                    string label = r.Points >= 0
+                        ? (r.Rank + " (" + r.Points.ToString(CultureInfo.InvariantCulture) + " Pkt.)")
+                        : (r.Rank + " (manuell)");
+                    cmbRank.Items.Add(new ComboBoxItem { Content = label, Tag = r.Rank });
+                    if (!string.IsNullOrEmpty(trimmedRank) && string.Equals(r.Rank, trimmedRank, StringComparison.OrdinalIgnoreCase))
+                        matchIdx = cmbRank.Items.Count - 1;
+                }
+            }
+            cmbRank.SelectedIndex = matchIdx;
+        };
+
+        Action<ComboBox, ComboBox, string, string> bindMultirankPair = delegate(ComboBox cmbSys, ComboBox cmbRank, string curSys, string curRank)
+        {
+            cmbSys.Items.Clear();
+            cmbSys.Items.Add(new ComboBoxItem { Content = "(Kein MultiRank-System)", Tag = "" });
+            string trimmedSys = (curSys ?? "").Trim();
+            List<string> systems = LoadMultirankSystems(trimmedSys);
+            int sysMatchIdx = 0;
+            for (int si = 0; si < systems.Count; si++)
+            {
+                cmbSys.Items.Add(new ComboBoxItem { Content = systems[si], Tag = systems[si] });
+                if (!string.IsNullOrEmpty(trimmedSys) && string.Equals(systems[si], trimmedSys, StringComparison.OrdinalIgnoreCase))
+                    sysMatchIdx = si + 1;
+            }
+            cmbSys.SelectedIndex = sysMatchIdx;
+            string activeSys = GetSelectedComboTag(cmbSys, "");
+            bindMultirankRanksCombo(cmbRank, activeSys, curRank);
+        };
+
+        bool suppressGlobalRankSysChange = false;
+        cmbRankSystemName.SelectionChanged += delegate
+        {
+            if (suppressGlobalRankSysChange) return;
+            string sys = GetSelectedComboTag(cmbRankSystemName, "");
+            bindMultirankRanksCombo(cmbRequiredRank, sys, "");
+        };
 
         // Tab 3 controls (Sprache & Texte)
         var cmbLang = (ComboBox)win.FindName("CmbLang");
@@ -8328,8 +8462,15 @@ public class CPHInline
         var txtTplMinFollowMin = (TextBox)win.FindName("TxtTplMinFollowMin");
         var chkTplReqSub = (CheckBox)win.FindName("ChkTplReqSub");
         var chkTplReqVip = (CheckBox)win.FindName("ChkTplReqVip");
-        var txtTplRankSystem = (TextBox)win.FindName("TxtTplRankSystem");
-        var txtTplReqRank = (TextBox)win.FindName("TxtTplReqRank");
+        var cmbTplRankSystem = (ComboBox)win.FindName("CmbTplRankSystem");
+        var cmbTplReqRank = (ComboBox)win.FindName("CmbTplReqRank");
+        bool suppressTplRankSysChange = false;
+        cmbTplRankSystem.SelectionChanged += delegate
+        {
+            if (suppressTplRankSysChange) return;
+            string sys = GetSelectedComboTag(cmbTplRankSystem, "");
+            bindMultirankRanksCombo(cmbTplReqRank, sys, "");
+        };
         var chkTplReqClaim = (CheckBox)win.FindName("ChkTplReqClaim");
         var txtTplClaimTimeout = (TextBox)win.FindName("TxtTplClaimTimeout");
         var chkTplAutoDraw = (CheckBox)win.FindName("ChkTplAutoDraw");
@@ -8447,8 +8588,9 @@ public class CPHInline
             updateTplFollowerFields();
             chkTplReqSub.IsChecked = t.RequireSubscriber;
             chkTplReqVip.IsChecked = t.RequireVip;
-            txtTplRankSystem.Text = t.RankSystemName ?? "";
-            txtTplReqRank.Text = t.RequiredRank ?? "";
+            suppressTplRankSysChange = true;
+            bindMultirankPair(cmbTplRankSystem, cmbTplReqRank, t.RankSystemName ?? "", t.RequiredRank ?? "");
+            suppressTplRankSysChange = false;
             chkTplReqClaim.IsChecked = t.RequireClaim;
             txtTplClaimTimeout.Text = t.ClaimTimeoutSec.ToString(CultureInfo.InvariantCulture);
             chkTplAutoDraw.IsChecked = t.AutoDrawOnClose;
@@ -8567,8 +8709,8 @@ public class CPHInline
             target.MinFollowMinutes = tFolMin;
             target.RequireSubscriber = chkTplReqSub.IsChecked == true;
             target.RequireVip = chkTplReqVip.IsChecked == true;
-            target.RankSystemName = StripControlChars(txtTplRankSystem.Text ?? "").Trim();
-            target.RequiredRank = StripControlChars(txtTplReqRank.Text ?? "").Trim();
+            target.RankSystemName = GetSelectedComboTag(cmbTplRankSystem, "");
+            target.RequiredRank = string.IsNullOrEmpty(target.RankSystemName) ? "" : GetSelectedComboTag(cmbTplReqRank, "");
             target.RequireClaim = chkTplReqClaim.IsChecked == true;
             target.ClaimTimeoutSec = tClaimSec;
             target.AutoDrawOnClose = chkTplAutoDraw.IsChecked == true;
@@ -9172,8 +9314,9 @@ public class CPHInline
             updateFollowerFields();
             chkRequireSub.IsChecked = s.RequireSubscriber;
             chkRequireVip.IsChecked = s.RequireVip;
-            txtRankSystemName.Text = s.RankSystemName ?? "";
-            txtRequiredRank.Text = s.RequiredRank ?? "";
+            suppressGlobalRankSysChange = true;
+            bindMultirankPair(cmbRankSystemName, cmbRequiredRank, s.RankSystemName ?? "", s.RequiredRank ?? "");
+            suppressGlobalRankSysChange = false;
 
             // Tab 3, 4, 5
             cmbLang.SelectedItem = NormalizeLanguage(s.Language);
@@ -9847,8 +9990,8 @@ public class CPHInline
             working.MinFollowMinutes = folMins;
             working.RequireSubscriber = chkRequireSub.IsChecked == true;
             working.RequireVip = chkRequireVip.IsChecked == true;
-            working.RankSystemName = txtRankSystemName.Text;
-            working.RequiredRank = txtRequiredRank.Text;
+            working.RankSystemName = GetSelectedComboTag(cmbRankSystemName, "");
+            working.RequiredRank = string.IsNullOrEmpty(working.RankSystemName) ? "" : GetSelectedComboTag(cmbRequiredRank, "");
 
             // Tabs 3, 4, 5
             working.Language = cmbLang.SelectedItem != null ? NormalizeLanguage(cmbLang.SelectedItem.ToString()) : "de";

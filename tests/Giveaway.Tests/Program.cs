@@ -230,6 +230,8 @@ public class TestableCPHInline : CPHInline
     public string TestBuildSettingsXaml() => BuildSettingsXaml();
     public List<string> TestLoadStreamerBotCommands(string currentCmd, string defaultCmd, string[] fallbackDefaults, string[] extraExcludedTokens)
         => LoadStreamerBotCommands(currentCmd, defaultCmd, fallbackDefaults, extraExcludedTokens);
+    public List<string> TestLoadMultirankSystems(string currentSystem) => LoadMultirankSystems(currentSystem);
+    public List<MultirankEntry> TestLoadMultirankRanks(string systemName, string currentRank) => LoadMultirankRanks(systemName, currentRank);
     protected override string GetOptionalStreamElementsJwt()
         => !string.IsNullOrEmpty(MockStreamElementsJwt) ? MockStreamElementsJwt : base.GetOptionalStreamElementsJwt();
     protected override bool TryCopyToClipboard(string text)
@@ -1628,6 +1630,32 @@ public class Program
                 sut.StartGiveaway();
                 AssertTrue(sut.CPH.SentMessages.Count > 0 && sut.CPH.SentMessages[0].Contains("Action Steam Key"),
                     "StartGiveaway() via giveawayTemplate arg must start template");
+            });
+
+            // 28. GUI MultiRank system & rank dropdown loading from sbot_multirank GlobalVars
+            RunTest("Gui_MultirankDropdowns_LoadSystemsAndRanks_WithFallbacks", () =>
+            {
+                var sut = CreateSut(tempDir, "de");
+                sut.CPH.SetGlobalVar("MULTIRANK_knownSystems", "[\"Watchtime\",\"Giveaway\",\"giveaway\"]", true);
+                sut.CPH.SetGlobalVar("Giveaway", "[{\"Rank\":\"Gold\",\"Points\":500},{\"Rank\":\"Bronze\",\"Points\":0},{\"Rank\":\"Silber\",\"Points\":100}]", true);
+
+                var systems = sut.TestLoadMultirankSystems("LegacySys");
+                AssertEqual(3, systems.Count, "Expected deduplicated known systems + preserved current system");
+                AssertEqual("Giveaway", systems[0], "Systems should be sorted alphabetically");
+                AssertEqual("LegacySys", systems[1], "Preserved current system should be included");
+                AssertEqual("Watchtime", systems[2], "Watchtime system should be included");
+
+                var ranks = sut.TestLoadMultirankRanks("Giveaway", "CustomRank");
+                AssertEqual(4, ranks.Count, "Expected 3 sorted ranks + 1 preserved fallback rank");
+                AssertEqual("Bronze", ranks[0].Rank, "Ranks should be sorted by Points ascending (0)");
+                AssertEqual("Silber", ranks[1].Rank, "Second rank by Points (100)");
+                AssertEqual("Gold", ranks[2].Rank, "Third rank by Points (500)");
+                AssertEqual("CustomRank", ranks[3].Rank, "Preserved fallback rank should be appended");
+                AssertEqual(-1, ranks[3].Points, "Fallback rank should have Points = -1");
+
+                // Empty system returns only fallback if given, or empty list
+                var emptyRanks = sut.TestLoadMultirankRanks("", "");
+                AssertEqual(0, emptyRanks.Count, "Empty system & rank should return empty list");
             });
         }
         finally

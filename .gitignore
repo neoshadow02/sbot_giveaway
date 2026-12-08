@@ -12,5 +12,7 @@ __pycache__/
 plugins/
 github_token.txt
 streamelements_jwt.txt
+*_jwt.txt
+settings.json
 *.env
 .env*

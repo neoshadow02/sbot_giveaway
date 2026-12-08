@@ -778,7 +778,7 @@ public class Program
                 sut.CPH.SentMessages.Clear();
                 sut.CPH.Args.Clear();
                 sut.CPH.Globals["GIVEAWAY_giveawayUpdateChannel"] = "stable";
-                sut.MockFetchReleaseJson = (url, t) => "{\"tag_name\":\"v2.0.0\",\"html_url\":\"https://evil.example.com/phish\"}";
+                sut.MockFetchReleaseJson = (url, t) => "{\"tag_name\":\"v9.9.9\",\"html_url\":\"https://evil.example.com/phish\"}";
                 sut.CheckUpdateManual();
                 AssertTrue(sut.CPH.SentMessages[0].Contains("https://github.com/neoshadow02/sbot_giveaway/releases/latest"), "Phishing URL must fall back");
             });
@@ -1226,9 +1226,11 @@ public class Program
 
                 sut.CPH.Args.Clear();
                 sut.CPH.Args["isBroadcaster"] = true;
+                sut.CPH.Args["rawInput"] = "dev";
                 sut.CheckUpdateManual();
                 AssertTrue(sut.CPH.SentMessages.Count > 0, "Expected dev update message");
-                AssertTrue(sut.CPH.SentMessages[0].Contains("2.0.0-dev"), "Message must contain 2.0.0-dev");
+                string curVer = sut.CPH.GetGlobalVar<string>("GIVEAWAY_script_version", true);
+                AssertTrue(!string.IsNullOrEmpty(curVer) && sut.CPH.SentMessages[0].Contains(curVer), "Message must contain current script version: " + sut.CPH.SentMessages[0]);
                 AssertTrue(sut.CPH.SentMessages[0].Contains("9333300"), "Message must contain short SHA 9333300");
                 AssertTrue(!sut.CPH.SentMessages[0].Contains("vdev-"), "Message must NOT contain malformed vdev- prefix");
 
@@ -1236,6 +1238,7 @@ public class Program
                 sut.CPH.SentMessages.Clear();
                 sut.CPH.Args.Clear();
                 sut.CPH.Args["isBroadcaster"] = true;
+                sut.CPH.Args["rawInput"] = "dev";
                 sut.DownloadUpdate();
                 string devFile = Path.Combine(sut.TestGetUpdateVersionDirectory("dev-9333300"), "update.sb");
                 AssertTrue(File.Exists(devFile), "Dev update.sb must be saved under flat updates/dev-9333300/");

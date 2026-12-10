@@ -9580,6 +9580,8 @@ public class CPHInline
             runAsyncUpdateCheck(selChan, true);
         };
 
+        Action saveCurrentSettings = null;
+
         btnDlUpdate.Click += delegate
         {
             string selChan = rbChanDev.IsChecked == true ? "dev" : "stable";
@@ -9598,11 +9600,16 @@ public class CPHInline
                         if (dl.Success)
                         {
                             styleUpdateBanner("ok");
-                            string clipNote = dl.CopiedToClipboard ? " & in Zwischenablage kopiert" : "";
-                            string msg = $"Update v{dl.DisplayVersion} gespeichert ({FormatChatSafePath(dl.FilePath, false)}){clipNote}!\n\nIn Streamer.bot: Import → Strg+V → Overwrite Existing → Import.";
                             txtUpdBannerStatus.Text = $"Heruntergeladen: v{dl.DisplayVersion}";
                             setStatus($"Update v{dl.DisplayVersion} bereit.", brush(34, 197, 94));
-                            MessageBox.Show(win, msg, "Update heruntergeladen", MessageBoxButton.OK, MessageBoxImage.Information);
+                            if (saveCurrentSettings != null) saveCurrentSettings();
+                            MessageBox.Show(
+                                win,
+                                "Update " + dl.DisplayVersion + " gespeichert (" + FormatChatSafePath(dl.FilePath, false) + ") & in Zwischenablage kopiert!\n\nIn Streamer.bot: Import → Strg+V → Overwrite Existing → Import.\n\nAlle Einstellungen wurden gespeichert und dieses Fenster wird jetzt automatisch geschlossen, damit der Import in Streamer.bot nicht hängt.",
+                                "Update heruntergeladen",
+                                MessageBoxButton.OK,
+                                MessageBoxImage.Information);
+                            win.Close();
                         }
                         else
                         {
@@ -9714,11 +9721,16 @@ public class CPHInline
                         if (dl.Success)
                         {
                             styleUpdateBanner("ok");
-                            string clipNote = dl.CopiedToClipboard ? " & in Zwischenablage kopiert" : "";
-                            string msg = $"Stable-Rollback v{dl.DisplayVersion} gespeichert ({FormatChatSafePath(dl.FilePath, false)}){clipNote}!\n\nIn Streamer.bot: Import → Strg+V → Overwrite Existing → Import.";
                             txtUpdBannerStatus.Text = $"Stable-Rollback v{dl.DisplayVersion} bereit.";
                             setStatus($"Stable-Rollback v{dl.DisplayVersion} gespeichert.", brush(34, 197, 94));
-                            MessageBox.Show(win, msg, "Stable Rollback bereit", MessageBoxButton.OK, MessageBoxImage.Information);
+                            if (saveCurrentSettings != null) saveCurrentSettings();
+                            MessageBox.Show(
+                                win,
+                                "Rollback auf " + dl.DisplayVersion + " gespeichert (" + FormatChatSafePath(dl.FilePath, false) + ") & in Zwischenablage kopiert!\n\nIn Streamer.bot: Import → Strg+V → Overwrite Existing → Import.\n\nAlle Einstellungen wurden gespeichert und dieses Fenster wird jetzt automatisch geschlossen, damit der Import in Streamer.bot nicht hängt.",
+                                "Stable Rollback bereit",
+                                MessageBoxButton.OK,
+                                MessageBoxImage.Information);
+                            win.Close();
                         }
                         else
                         {
@@ -10033,7 +10045,7 @@ public class CPHInline
             setStatus("Standardwerte geladen — zum Übernehmen auf 'Speichern' klicken.", brush(245, 158, 11));
         };
 
-        btnSave.Click += delegate
+        saveCurrentSettings = delegate
         {
             if (!int.TryParse(txtDefaultDurationMin.Text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int durMin) || durMin < 0 || durMin > 1440)
             {
@@ -10168,6 +10180,7 @@ public class CPHInline
                 MessageBox.Show(win, "Fehler beim Speichern von settings.json (oder streamelements_jwt.txt). Details im Streamer.bot-Log.", "Speicherfehler", MessageBoxButton.OK, MessageBoxImage.Error);
             }
         };
+        btnSave.Click += delegate { saveCurrentSettings(); };
 
         return win;
     }

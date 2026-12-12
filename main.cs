@@ -9239,7 +9239,22 @@ public class CPHInline
                             : (remoteRaw.StartsWith("v", StringComparison.OrdinalIgnoreCase) || remoteRaw.StartsWith("dev-", StringComparison.OrdinalIgnoreCase)
                                 ? remoteRaw
                                 : "v" + remoteRaw);
-                        txtUpdBannerRemote.Text = "Remote-Version: " + remoteFmt;
+                        string _uRemClean = (remoteFmt ?? "").Trim();
+                            if (_uRemClean.StartsWith("vdev-", StringComparison.OrdinalIgnoreCase)) _uRemClean = _uRemClean.Substring(1);
+                            if (_uRemClean.StartsWith("dev-", StringComparison.OrdinalIgnoreCase))
+                            {
+                                string _uRemSha = _uRemClean.Substring(4);
+                                string _uLocSha = "";
+                                try { _uLocSha = (CPH.GetGlobalVar<string>(VarInstalledDevSha, true) ?? "").Trim(); } catch { }
+                                string _uLocShort = _uLocSha.Length >= 7 ? _uLocSha.Substring(0, 7).ToLowerInvariant() : (_uLocSha.Length > 0 ? _uLocSha.ToLowerInvariant() : "unbekannt");
+                                txtUpdBannerVer.Text = "v" + ScriptVersion + " • Commit " + _uLocShort + " (DEV)";
+                                txtUpdBannerRemote.Text = "Remote-Version: v" + ScriptVersion + " • Commit " + _uRemSha + " (DEV)";
+                            }
+                            else
+                            {
+                                txtUpdBannerVer.Text = "v" + ScriptVersion + " (STABLE)";
+                                txtUpdBannerRemote.Text = "Remote-Version: " + (_uRemClean == "unbekannt" || _uRemClean.StartsWith("v", StringComparison.OrdinalIgnoreCase) ? _uRemClean : ("v" + _uRemClean));
+                            }
 
                         if (res.UpdateAvailable)
                         {

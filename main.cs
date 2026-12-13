@@ -1021,6 +1021,7 @@ public class CPHInline
             string platform = DetectPlatform();
             string userKey = BuildUserKey(platform, userId, userLogin);
             string commandUsed = GetArgString("command");
+            DebugLog($"JoinGiveaway: user='{displayName}' ({userKey}), cmd='{commandUsed}'");
 
             // 1. Check giveaway state & deadline
             GiveawayState snapshot;
@@ -1030,6 +1031,7 @@ public class CPHInline
                 snapshot = LoadStateUnsafe();
                 if (snapshot.Status != "OPEN")
                 {
+                    DebugLog($"JoinGiveaway rejected for '{displayName}': status='{snapshot.Status}' (not OPEN).");
                     SafeSendMessage(Msg("langMsgNotOpen", lang).Replace("%user%", safeDisplay));
                     return true;
                 }
@@ -1665,6 +1667,7 @@ public class CPHInline
         {
             string lang = GetLanguage();
             SyncSettingsFromArgs(lang);
+            DebugLog($"DrawWinner invoked by '{GetArgString("user")}' (lang='{lang}').");
             return DrawWinnerInternal(lang, false, false);
         }
         catch (Exception ex)
@@ -1685,6 +1688,7 @@ public class CPHInline
         {
             string lang = GetLanguage();
             SyncSettingsFromArgs(lang);
+            DebugLog($"RerollWinner invoked by '{GetArgString("user")}' (lang='{lang}').");
             return DrawWinnerInternal(lang, true, false);
         }
         catch (Exception ex)

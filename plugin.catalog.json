@@ -28,10 +28,10 @@
   },
   "openGuiAction": "[Giveaway] - Settings GUI - Open GUI",
   "vars": {
-    "scriptVersion": "GIVEAWAY_script_version",
-    "updateChannel": "GIVEAWAY_giveawayUpdateChannel",
-    "installedDevSha": "GIVEAWAY_installed_dev_sha",
-    "language": "GIVEAWAY_giveawayLanguage"
+    "scriptVersion": "sbot_giveaway_script_version",
+    "updateChannel": "sbot_giveaway_giveawayUpdateChannel",
+    "installedDevSha": "sbot_giveaway_installed_dev_sha",
+    "language": "sbot_giveaway_giveawayLanguage"
   },
   "hasOverlay": false,
   "tags": [

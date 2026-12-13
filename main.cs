@@ -44,7 +44,8 @@ public class CPHInline
     private const string Sha256SumsFileName = "SHA256SUMS";
     private const int MaxSha256SumsBytes = 64 * 1024;
 
-    private const string GlobalPrefix = "GIVEAWAY_";
+    private const string GlobalPrefix = "sbot_giveaway_";
+    private const string LegacyGlobalPrefix = "GIVEAWAY_";
     private const string LogTag = "[Giveaway]";
     private const string PluginsRootFolderName = "plugins";
     private const string PluginUpdatesFolderName = "updates";
@@ -6145,6 +6146,24 @@ public class CPHInline
         }
     }
 
+    private string GetLegacyOrCurrentGlobal(string unifiedKey)
+    {
+        string v = GetGlobalStringRaw(unifiedKey);
+        if (!string.IsNullOrEmpty(v)) return v;
+        if (unifiedKey != null && unifiedKey.StartsWith(GlobalPrefix, StringComparison.Ordinal))
+            return GetGlobalStringRaw(LegacyGlobalPrefix + unifiedKey.Substring(GlobalPrefix.Length));
+        return "";
+    }
+
+    private string GetLegacyOrCurrentGlobalPreserveSpaces(string unifiedKey)
+    {
+        string v = GetGlobalStringPreserveSpaces(unifiedKey);
+        if (!string.IsNullOrEmpty(v)) return v;
+        if (unifiedKey != null && unifiedKey.StartsWith(GlobalPrefix, StringComparison.Ordinal))
+            return GetGlobalStringPreserveSpaces(LegacyGlobalPrefix + unifiedKey.Substring(GlobalPrefix.Length));
+        return "";
+    }
+
     protected bool HasLegacySettings()
     {
         string[] legacyConfigVars = new string[]
@@ -6163,14 +6182,14 @@ public class CPHInline
         };
         for (int i = 0; i < legacyConfigVars.Length; i++)
         {
-            if (!string.IsNullOrEmpty(GetGlobalStringRaw(legacyConfigVars[i])))
+            if (!string.IsNullOrEmpty(GetLegacyOrCurrentGlobal(legacyConfigVars[i])))
                 return true;
         }
 
         for (int i = 0; i < CustomMessageKeys.Length; i++)
         {
             string key = CustomMessageKeys[i];
-            string val = GetGlobalStringPreserveSpaces(GlobalPrefix + key);
+            string val = GetLegacyOrCurrentGlobalPreserveSpaces(GlobalPrefix + key);
             if (!string.IsNullOrEmpty(val) &&
                 !string.Equals(val, GetBuiltInMessage(key, "de"), StringComparison.Ordinal) &&
                 !string.Equals(val, GetBuiltInMessage(key, "en"), StringComparison.Ordinal))
@@ -6189,54 +6208,54 @@ public class CPHInline
         int parsedInt;
         double parsedDouble;
 
-        raw = GetGlobalStringRaw(VarLanguage); if (!string.IsNullOrEmpty(raw)) target.Language = NormalizeLanguage(raw);
-        raw = GetGlobalStringRaw(VarDefaultPrize); if (!string.IsNullOrEmpty(raw)) target.DefaultPrize = raw;
-        raw = GetGlobalStringRaw(VarDefaultDurationMin); if (!string.IsNullOrEmpty(raw) && int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out parsedInt)) target.DefaultDurationMin = parsedInt;
-        raw = GetGlobalStringRaw(VarAutoDrawOnClose); if (!string.IsNullOrEmpty(raw)) target.AutoDrawOnClose = ParseBoolLoose(raw, target.AutoDrawOnClose);
-        raw = GetGlobalStringRaw(VarDrawDurationMs); if (!string.IsNullOrEmpty(raw) && int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out parsedInt)) target.DrawDurationMs = parsedInt;
-        raw = GetGlobalStringRaw(VarOverlayAutoShow); if (!string.IsNullOrEmpty(raw)) target.OverlayAutoShow = ParseBoolLoose(raw, target.OverlayAutoShow);
-        raw = GetGlobalStringRaw(VarOverlayAutoHideSec); if (!string.IsNullOrEmpty(raw) && int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out parsedInt)) target.OverlayAutoHideSec = parsedInt;
-        raw = GetGlobalStringRaw(VarWinnerActionName); if (!string.IsNullOrEmpty(raw)) target.WinnerActionName = raw;
-        raw = GetGlobalStringRaw(VarJoinCommand); if (!string.IsNullOrEmpty(raw)) target.JoinCommand = raw;
-        raw = GetGlobalStringRaw(VarTickTimerId); if (!string.IsNullOrEmpty(raw)) target.TickTimerId = raw;
+        raw = GetLegacyOrCurrentGlobal(VarLanguage); if (!string.IsNullOrEmpty(raw)) target.Language = NormalizeLanguage(raw);
+        raw = GetLegacyOrCurrentGlobal(VarDefaultPrize); if (!string.IsNullOrEmpty(raw)) target.DefaultPrize = raw;
+        raw = GetLegacyOrCurrentGlobal(VarDefaultDurationMin); if (!string.IsNullOrEmpty(raw) && int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out parsedInt)) target.DefaultDurationMin = parsedInt;
+        raw = GetLegacyOrCurrentGlobal(VarAutoDrawOnClose); if (!string.IsNullOrEmpty(raw)) target.AutoDrawOnClose = ParseBoolLoose(raw, target.AutoDrawOnClose);
+        raw = GetLegacyOrCurrentGlobal(VarDrawDurationMs); if (!string.IsNullOrEmpty(raw) && int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out parsedInt)) target.DrawDurationMs = parsedInt;
+        raw = GetLegacyOrCurrentGlobal(VarOverlayAutoShow); if (!string.IsNullOrEmpty(raw)) target.OverlayAutoShow = ParseBoolLoose(raw, target.OverlayAutoShow);
+        raw = GetLegacyOrCurrentGlobal(VarOverlayAutoHideSec); if (!string.IsNullOrEmpty(raw) && int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out parsedInt)) target.OverlayAutoHideSec = parsedInt;
+        raw = GetLegacyOrCurrentGlobal(VarWinnerActionName); if (!string.IsNullOrEmpty(raw)) target.WinnerActionName = raw;
+        raw = GetLegacyOrCurrentGlobal(VarJoinCommand); if (!string.IsNullOrEmpty(raw)) target.JoinCommand = raw;
+        raw = GetLegacyOrCurrentGlobal(VarTickTimerId); if (!string.IsNullOrEmpty(raw)) target.TickTimerId = raw;
 
-        raw = GetGlobalStringRaw(VarTicketCost); if (!string.IsNullOrEmpty(raw) && int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out parsedInt)) target.TicketCost = parsedInt;
-        raw = GetGlobalStringRaw(VarMinTicketsPerUser); if (!string.IsNullOrEmpty(raw) && int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out parsedInt)) target.MinTicketsPerUser = parsedInt;
-        raw = GetGlobalStringRaw(VarMaxTicketsPerUser); if (!string.IsNullOrEmpty(raw) && int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out parsedInt)) target.MaxTicketsPerUser = parsedInt;
-        raw = GetGlobalStringRaw(VarAllowTopUp); if (!string.IsNullOrEmpty(raw)) target.AllowTopUp = ParseBoolLoose(raw, target.AllowTopUp);
-        raw = GetGlobalStringRaw(VarSubMultiplier); if (!string.IsNullOrEmpty(raw) && TryParseInvariantDouble(raw, out parsedDouble)) target.SubMultiplier = parsedDouble;
-        raw = GetGlobalStringRaw(VarVipMultiplier); if (!string.IsNullOrEmpty(raw) && TryParseInvariantDouble(raw, out parsedDouble)) target.VipMultiplier = parsedDouble;
-        raw = GetGlobalStringRaw(VarFollowerMultiplier); if (!string.IsNullOrEmpty(raw) && TryParseInvariantDouble(raw, out parsedDouble)) target.FollowerMultiplier = parsedDouble;
-        raw = GetGlobalStringRaw(VarMultiplierMode); if (!string.IsNullOrEmpty(raw)) target.MultiplierMode = NormalizeMultiplierMode(raw);
+        raw = GetLegacyOrCurrentGlobal(VarTicketCost); if (!string.IsNullOrEmpty(raw) && int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out parsedInt)) target.TicketCost = parsedInt;
+        raw = GetLegacyOrCurrentGlobal(VarMinTicketsPerUser); if (!string.IsNullOrEmpty(raw) && int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out parsedInt)) target.MinTicketsPerUser = parsedInt;
+        raw = GetLegacyOrCurrentGlobal(VarMaxTicketsPerUser); if (!string.IsNullOrEmpty(raw) && int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out parsedInt)) target.MaxTicketsPerUser = parsedInt;
+        raw = GetLegacyOrCurrentGlobal(VarAllowTopUp); if (!string.IsNullOrEmpty(raw)) target.AllowTopUp = ParseBoolLoose(raw, target.AllowTopUp);
+        raw = GetLegacyOrCurrentGlobal(VarSubMultiplier); if (!string.IsNullOrEmpty(raw) && TryParseInvariantDouble(raw, out parsedDouble)) target.SubMultiplier = parsedDouble;
+        raw = GetLegacyOrCurrentGlobal(VarVipMultiplier); if (!string.IsNullOrEmpty(raw) && TryParseInvariantDouble(raw, out parsedDouble)) target.VipMultiplier = parsedDouble;
+        raw = GetLegacyOrCurrentGlobal(VarFollowerMultiplier); if (!string.IsNullOrEmpty(raw) && TryParseInvariantDouble(raw, out parsedDouble)) target.FollowerMultiplier = parsedDouble;
+        raw = GetLegacyOrCurrentGlobal(VarMultiplierMode); if (!string.IsNullOrEmpty(raw)) target.MultiplierMode = NormalizeMultiplierMode(raw);
 
-        raw = GetGlobalStringRaw(VarCurrencySystem); if (!string.IsNullOrEmpty(raw)) target.CurrencySystem = NormalizeCurrencySystem(raw);
-        raw = GetGlobalStringRaw(VarCurrencyVarName); if (!string.IsNullOrEmpty(raw)) target.CurrencyVarName = raw;
-        raw = GetGlobalStringRaw(VarCurrencyLabel); if (!string.IsNullOrEmpty(raw)) target.CurrencyLabel = raw;
-        raw = GetGlobalStringRaw(VarStreamElementsChannelId); if (!string.IsNullOrEmpty(raw)) target.StreamElementsChannelId = raw;
-        raw = GetGlobalStringRaw(VarRefundOnCancel); if (!string.IsNullOrEmpty(raw)) target.RefundOnCancel = ParseBoolLoose(raw, target.RefundOnCancel);
+        raw = GetLegacyOrCurrentGlobal(VarCurrencySystem); if (!string.IsNullOrEmpty(raw)) target.CurrencySystem = NormalizeCurrencySystem(raw);
+        raw = GetLegacyOrCurrentGlobal(VarCurrencyVarName); if (!string.IsNullOrEmpty(raw)) target.CurrencyVarName = raw;
+        raw = GetLegacyOrCurrentGlobal(VarCurrencyLabel); if (!string.IsNullOrEmpty(raw)) target.CurrencyLabel = raw;
+        raw = GetLegacyOrCurrentGlobal(VarStreamElementsChannelId); if (!string.IsNullOrEmpty(raw)) target.StreamElementsChannelId = raw;
+        raw = GetLegacyOrCurrentGlobal(VarRefundOnCancel); if (!string.IsNullOrEmpty(raw)) target.RefundOnCancel = ParseBoolLoose(raw, target.RefundOnCancel);
 
-        raw = GetGlobalStringRaw(VarExcludedGroups); if (!string.IsNullOrEmpty(raw)) target.ExcludedGroups = raw;
-        raw = GetGlobalStringRaw(VarExcludedUsers); if (!string.IsNullOrEmpty(raw)) target.ExcludedUsers = raw;
-        raw = GetGlobalStringRaw(VarExcludeBroadcaster); if (!string.IsNullOrEmpty(raw)) target.ExcludeBroadcaster = ParseBoolLoose(raw, target.ExcludeBroadcaster);
-        raw = GetGlobalStringRaw(VarRequireFollower); if (!string.IsNullOrEmpty(raw)) target.RequireFollower = ParseBoolLoose(raw, target.RequireFollower);
-        raw = GetGlobalStringRaw(VarMinFollowDays); if (!string.IsNullOrEmpty(raw) && int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out parsedInt)) target.MinFollowDays = parsedInt;
-        raw = GetGlobalStringRaw(VarMinFollowMinutes); if (!string.IsNullOrEmpty(raw) && int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out parsedInt)) target.MinFollowMinutes = parsedInt;
-        raw = GetGlobalStringRaw(VarRequireSubscriber); if (!string.IsNullOrEmpty(raw)) target.RequireSubscriber = ParseBoolLoose(raw, target.RequireSubscriber);
-        raw = GetGlobalStringRaw(VarRequireVip); if (!string.IsNullOrEmpty(raw)) target.RequireVip = ParseBoolLoose(raw, target.RequireVip);
-        raw = GetGlobalStringRaw(VarRankSystemName); if (!string.IsNullOrEmpty(raw)) target.RankSystemName = raw;
-        raw = GetGlobalStringRaw(VarRequiredRank); if (!string.IsNullOrEmpty(raw)) target.RequiredRank = raw;
+        raw = GetLegacyOrCurrentGlobal(VarExcludedGroups); if (!string.IsNullOrEmpty(raw)) target.ExcludedGroups = raw;
+        raw = GetLegacyOrCurrentGlobal(VarExcludedUsers); if (!string.IsNullOrEmpty(raw)) target.ExcludedUsers = raw;
+        raw = GetLegacyOrCurrentGlobal(VarExcludeBroadcaster); if (!string.IsNullOrEmpty(raw)) target.ExcludeBroadcaster = ParseBoolLoose(raw, target.ExcludeBroadcaster);
+        raw = GetLegacyOrCurrentGlobal(VarRequireFollower); if (!string.IsNullOrEmpty(raw)) target.RequireFollower = ParseBoolLoose(raw, target.RequireFollower);
+        raw = GetLegacyOrCurrentGlobal(VarMinFollowDays); if (!string.IsNullOrEmpty(raw) && int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out parsedInt)) target.MinFollowDays = parsedInt;
+        raw = GetLegacyOrCurrentGlobal(VarMinFollowMinutes); if (!string.IsNullOrEmpty(raw) && int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out parsedInt)) target.MinFollowMinutes = parsedInt;
+        raw = GetLegacyOrCurrentGlobal(VarRequireSubscriber); if (!string.IsNullOrEmpty(raw)) target.RequireSubscriber = ParseBoolLoose(raw, target.RequireSubscriber);
+        raw = GetLegacyOrCurrentGlobal(VarRequireVip); if (!string.IsNullOrEmpty(raw)) target.RequireVip = ParseBoolLoose(raw, target.RequireVip);
+        raw = GetLegacyOrCurrentGlobal(VarRankSystemName); if (!string.IsNullOrEmpty(raw)) target.RankSystemName = raw;
+        raw = GetLegacyOrCurrentGlobal(VarRequiredRank); if (!string.IsNullOrEmpty(raw)) target.RequiredRank = raw;
 
-        raw = GetGlobalStringRaw(VarRequireClaim); if (!string.IsNullOrEmpty(raw)) target.RequireClaim = ParseBoolLoose(raw, target.RequireClaim);
-        raw = GetGlobalStringRaw(VarClaimCommand); if (!string.IsNullOrEmpty(raw)) target.ClaimCommand = raw;
-        raw = GetGlobalStringRaw(VarClaimTimeoutSec); if (!string.IsNullOrEmpty(raw) && int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out parsedInt)) target.ClaimTimeoutSec = parsedInt;
-        raw = GetGlobalStringRaw(VarAutoRerollOnClaimTimeout); if (!string.IsNullOrEmpty(raw)) target.AutoRerollOnClaimTimeout = ParseBoolLoose(raw, target.AutoRerollOnClaimTimeout);
-        raw = GetGlobalStringRaw(VarAnnounceEntries); if (!string.IsNullOrEmpty(raw)) target.AnnounceEntries = ParseBoolLoose(raw, target.AnnounceEntries);
-        raw = GetGlobalStringRaw(VarReminderSeconds); if (!string.IsNullOrEmpty(raw)) target.ReminderSeconds = raw;
+        raw = GetLegacyOrCurrentGlobal(VarRequireClaim); if (!string.IsNullOrEmpty(raw)) target.RequireClaim = ParseBoolLoose(raw, target.RequireClaim);
+        raw = GetLegacyOrCurrentGlobal(VarClaimCommand); if (!string.IsNullOrEmpty(raw)) target.ClaimCommand = raw;
+        raw = GetLegacyOrCurrentGlobal(VarClaimTimeoutSec); if (!string.IsNullOrEmpty(raw) && int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out parsedInt)) target.ClaimTimeoutSec = parsedInt;
+        raw = GetLegacyOrCurrentGlobal(VarAutoRerollOnClaimTimeout); if (!string.IsNullOrEmpty(raw)) target.AutoRerollOnClaimTimeout = ParseBoolLoose(raw, target.AutoRerollOnClaimTimeout);
+        raw = GetLegacyOrCurrentGlobal(VarAnnounceEntries); if (!string.IsNullOrEmpty(raw)) target.AnnounceEntries = ParseBoolLoose(raw, target.AnnounceEntries);
+        raw = GetLegacyOrCurrentGlobal(VarReminderSeconds); if (!string.IsNullOrEmpty(raw)) target.ReminderSeconds = raw;
 
-        raw = GetGlobalStringRaw(VarCheckForUpdates); if (!string.IsNullOrEmpty(raw)) target.CheckForUpdates = ParseBoolLoose(raw, target.CheckForUpdates);
-        raw = GetGlobalStringRaw(VarUpdateNotifyChat); if (!string.IsNullOrEmpty(raw)) target.UpdateNotifyChat = ParseBoolLoose(raw, target.UpdateNotifyChat);
-        raw = GetGlobalStringRaw(VarUpdateChannel); if (!string.IsNullOrEmpty(raw)) target.UpdateChannel = NormalizeUpdateChannel(raw);
-        raw = GetGlobalStringRaw(VarDebugMode); if (!string.IsNullOrEmpty(raw)) target.DebugMode = ParseBoolLoose(raw, target.DebugMode);
+        raw = GetLegacyOrCurrentGlobal(VarCheckForUpdates); if (!string.IsNullOrEmpty(raw)) target.CheckForUpdates = ParseBoolLoose(raw, target.CheckForUpdates);
+        raw = GetLegacyOrCurrentGlobal(VarUpdateNotifyChat); if (!string.IsNullOrEmpty(raw)) target.UpdateNotifyChat = ParseBoolLoose(raw, target.UpdateNotifyChat);
+        raw = GetLegacyOrCurrentGlobal(VarUpdateChannel); if (!string.IsNullOrEmpty(raw)) target.UpdateChannel = NormalizeUpdateChannel(raw);
+        raw = GetLegacyOrCurrentGlobal(VarDebugMode); if (!string.IsNullOrEmpty(raw)) target.DebugMode = ParseBoolLoose(raw, target.DebugMode);
 
         if (target.CustomMessages == null)
             target.CustomMessages = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -6244,7 +6263,7 @@ public class CPHInline
         for (int i = 0; i < CustomMessageKeys.Length; i++)
         {
             string key = CustomMessageKeys[i];
-            string val = GetGlobalStringPreserveSpaces(GlobalPrefix + key);
+            string val = GetLegacyOrCurrentGlobalPreserveSpaces(GlobalPrefix + key);
             if (!string.IsNullOrEmpty(val) &&
                 !string.Equals(val, GetBuiltInMessage(key, "de"), StringComparison.Ordinal) &&
                 !string.Equals(val, GetBuiltInMessage(key, "en"), StringComparison.Ordinal))
@@ -7696,7 +7715,7 @@ public class CPHInline
                     <TextBlock Text=""➕ Freie Global-Variable setzen"" FontWeight=""Bold"" FontSize=""11.5"" Foreground=""#C4C4DC"" Margin=""0,0,0,6""/>
                     <Grid Margin=""0,0,0,6"">
                       <Grid.ColumnDefinitions><ColumnDefinition Width=""*""/><ColumnDefinition Width=""6""/><ColumnDefinition Width=""82""/></Grid.ColumnDefinitions>
-                      <TextBox x:Name=""TxtCustomVarKey"" Grid.Column=""0"" Style=""{StaticResource DarkTextBox}"" FontFamily=""Consolas"" ToolTip=""Variablenname (z. B. GIVEAWAY_Custom)""/>
+                      <TextBox x:Name=""TxtCustomVarKey"" Grid.Column=""0"" Style=""{StaticResource DarkTextBox}"" FontFamily=""Consolas"" ToolTip=""Variablenname (z. B. sbot_giveaway_custom)""/>
                       <ComboBox x:Name=""CmbCustomVarType"" Grid.Column=""2"" Style=""{StaticResource DarkComboBox}""/>
                     </Grid>
                     <Grid>
@@ -8047,7 +8066,9 @@ public class CPHInline
 
         try
         {
-            string raw = CPH.GetGlobalVar<string>("MULTIRANK_knownSystems", true);
+            string raw = CPH.GetGlobalVar<string>("sbot_multirank_knownSystems", true);
+            if (string.IsNullOrWhiteSpace(raw))
+                raw = CPH.GetGlobalVar<string>("MULTIRANK_knownSystems", true);
             if (!string.IsNullOrWhiteSpace(raw))
             {
                 List<string> parsed = JsonConvert.DeserializeObject<List<string>>(raw);

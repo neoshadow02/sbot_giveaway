@@ -5,6 +5,7 @@ using System.Globalization;
 using System.IO;
 using System.IO.Compression;
 using System.Net;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -95,6 +96,19 @@ public class CPHInline
     private const string VarWinnerActionName = GlobalPrefix + "giveawayWinnerActionName";
     private const string VarJoinCommand = GlobalPrefix + "giveawayJoinCommand";
     private const string VarTickTimerId = GlobalPrefix + "giveawayTickTimerId";
+
+    // Deck Sync (Elgato Stream Deck & Streamer.bot Online Decks)
+    private const string VarStreamDeckEnabled = GlobalPrefix + "giveawayStreamDeckEnabled";
+    private const string VarStreamDeckButtonId = GlobalPrefix + "giveawayStreamDeckButtonId";
+    private const string VarStreamDeckIndicatorButtonId = GlobalPrefix + "giveawayStreamDeckIndicatorButtonId";
+    private const string VarStreamDeckInvertState = GlobalPrefix + "giveawayStreamDeckInvertState";
+    private const string VarOnlineDeckEnabled = GlobalPrefix + "giveawayOnlineDeckEnabled";
+    private const string VarOnlineDeckId = GlobalPrefix + "giveawayOnlineDeckId";
+    private const string VarOnlineDeckItemId = GlobalPrefix + "giveawayOnlineDeckItemId";
+    private const string VarOnlineDeckIndicatorItemId = GlobalPrefix + "giveawayOnlineDeckIndicatorItemId";
+    private const string VarOnlineDeckInvertState = GlobalPrefix + "giveawayOnlineDeckInvertState";
+    private const string VarDeckIndicatorTitleFormat = GlobalPrefix + "giveawayDeckIndicatorTitleFormat";
+    private const string VarDeckIndicatorIdleTitle = GlobalPrefix + "giveawayDeckIndicatorIdleTitle";
 
     private const string VarTicketCost = GlobalPrefix + "giveawayTicketCost";
     private const string VarMinTicketsPerUser = GlobalPrefix + "giveawayMinTicketsPerUser";
@@ -362,6 +376,7 @@ public class CPHInline
             string lang = GetLanguage();
             SyncSettingsFromArgs(lang);
             SetVar(VarScriptVersion, ScriptVersion);
+            SyncDecksOnInit();
             CPH.LogInfo($"{LogTag} Initialized v{ScriptVersion} (Language: {lang}, Channel: {settings.UpdateChannel}).");
             TryRunScheduledUpdateCheck(lang);
         }
@@ -462,6 +477,9 @@ public class CPHInline
 
                 case "hide":
                     return SetOverlayVisibilityAdmin(lang, false);
+
+                case "toggle":
+                    return ToggleOverlayVisibilityInternal(lang);
 
                 case "update":
                     {
@@ -984,7 +1002,11 @@ public class CPHInline
 
         if (IsConfigBoolTrue("giveawayOverlayAutoShow", VarOverlayAutoShow, true))
         {
-            CPH.SetGlobalVar(VarOverlayVisible, true, true);
+            SetOverlayVisibleAndSync(true);
+        }
+        else
+        {
+            SyncDeckOverlayButtons(CPH.GetGlobalVar<bool>(VarOverlayVisible, true));
         }
 
         BroadcastStateEvent("GIVEAWAY_STATE", state, lang);
@@ -1811,7 +1833,7 @@ public class CPHInline
 
         // Pause tick timer while draw animation plays
         SetTickTimerEnabled(false);
-        CPH.SetGlobalVar(VarOverlayVisible, true, true);
+        SetOverlayVisibleAndSync(true);
 
         SafeSendMessage(Msg("langMsgDrawing", lang).Replace("%prize%", state.Prize));
 
@@ -2002,8 +2024,9 @@ public class CPHInline
         }
 
         SetTickTimerEnabled(false);
-        CPH.SetGlobalVar(VarOverlayVisible, false, true);
+        SetOverlayVisibleAndSync(false);
         BroadcastHideEvent(lang);
+        SyncDeckIndicatorButtons(new GiveawayState());
 
         // Refund strictly outside StateLock (supports StreamElements HTTP refunds)
         int refundedUsers = 0;
@@ -2057,8 +2080,9 @@ public class CPHInline
         }
 
         SetTickTimerEnabled(false);
-        CPH.SetGlobalVar(VarOverlayVisible, false, true);
+        SetOverlayVisibleAndSync(false);
         BroadcastHideEvent(lang);
+        SyncDeckIndicatorButtons(new GiveawayState());
 
         SafeSendMessage(Msg("langMsgReset", lang));
         return true;
@@ -2165,7 +2189,7 @@ public class CPHInline
             if (shouldAutoHide)
             {
                 SetTickTimerEnabled(false);
-                CPH.SetGlobalVar(VarOverlayVisible, false, true);
+                SetOverlayVisibleAndSync(false);
                 BroadcastHideEvent(lang);
                 return true;
             }
@@ -2306,6 +2330,72 @@ public class CPHInline
         return true;
     }
 
+    public bool ToggleOverlayVisibility()
+    {
+        bool ownedScope = BeginArgsScope(out Dictionary<string, object> prevArgs);
+        try
+        {
+            string lang = GetLanguage();
+            SyncSettingsFromArgs(lang);
+            return ToggleOverlayVisibilityInternal(lang);
+        }
+        catch (Exception ex)
+        {
+            CPH.LogError($"{LogTag} Error in ToggleOverlayVisibility: {SanitizeLogText(ex.Message)}");
+            return true;
+        }
+        finally
+        {
+            if (ownedScope) EndArgsScope(prevArgs);
+        }
+    }
+
+    public bool ShowOverlay()
+    {
+        bool ownedScope = BeginArgsScope(out Dictionary<string, object> prevArgs);
+        try
+        {
+            string lang = GetLanguage();
+            SyncSettingsFromArgs(lang);
+            return SetOverlayVisibilityAdmin(lang, true);
+        }
+        catch (Exception ex)
+        {
+            CPH.LogError($"{LogTag} Error in ShowOverlay: {SanitizeLogText(ex.Message)}");
+            return true;
+        }
+        finally
+        {
+            if (ownedScope) EndArgsScope(prevArgs);
+        }
+    }
+
+    public bool HideOverlay()
+    {
+        bool ownedScope = BeginArgsScope(out Dictionary<string, object> prevArgs);
+        try
+        {
+            string lang = GetLanguage();
+            SyncSettingsFromArgs(lang);
+            return SetOverlayVisibilityAdmin(lang, false);
+        }
+        catch (Exception ex)
+        {
+            CPH.LogError($"{LogTag} Error in HideOverlay: {SanitizeLogText(ex.Message)}");
+            return true;
+        }
+        finally
+        {
+            if (ownedScope) EndArgsScope(prevArgs);
+        }
+    }
+
+    private bool ToggleOverlayVisibilityInternal(string lang)
+    {
+        bool currentVisible = CPH.GetGlobalVar<bool>(VarOverlayVisible, true);
+        return SetOverlayVisibilityAdmin(lang, !currentVisible);
+    }
+
     private bool SetOverlayVisibilityAdmin(string lang, bool visible)
     {
         if (!HasAdminPermission(out string callerName))
@@ -2325,7 +2415,18 @@ public class CPHInline
             }
         }
 
-        CPH.SetGlobalVar(VarOverlayVisible, visible, true);
+        bool isIdle = state == null || string.IsNullOrEmpty(state.Status) ||
+                      string.Equals(state.Status, "IDLE", StringComparison.OrdinalIgnoreCase);
+
+        // IDLE guard: never leave overlay/deck button "On" when no giveaway is active
+        if (visible && isIdle)
+        {
+            SetOverlayVisibleAndSync(false);
+            BroadcastHideEvent(lang);
+            return true;
+        }
+
+        SetOverlayVisibleAndSync(visible);
         if (visible)
         {
             BroadcastStateEvent("GIVEAWAY_STATE", state, lang);
@@ -2335,6 +2436,258 @@ public class CPHInline
             BroadcastHideEvent(lang);
         }
         return true;
+    }
+
+    // =========================================================================
+    // 04B - STREAM DECK & ONLINE DECK SYNC (REFLECTION-SAFE CPH INVOCATION)
+    // =========================================================================
+    private void SyncDecksOnInit()
+    {
+        try
+        {
+            GiveawayState state;
+            lock (StateLock)
+            {
+                state = LoadStateUnsafe();
+            }
+            bool isIdle = state == null || string.IsNullOrEmpty(state.Status) ||
+                          string.Equals(state.Status, "IDLE", StringComparison.OrdinalIgnoreCase);
+            bool visible = !isIdle && CPH.GetGlobalVar<bool>(VarOverlayVisible, true);
+            if (isIdle && CPH.GetGlobalVar<bool>(VarOverlayVisible, true))
+            {
+                CPH.SetGlobalVar(VarOverlayVisible, false, true);
+            }
+            SyncDeckOverlayButtons(visible);
+            SyncDeckIndicatorButtons(state);
+        }
+        catch (Exception ex)
+        {
+            DebugLog($"SyncDecksOnInit skipped: {ex.Message}");
+        }
+    }
+
+    private void SetOverlayVisibleAndSync(bool visible)
+    {
+        CPH.SetGlobalVar(VarOverlayVisible, visible, true);
+        SyncDeckOverlayButtons(visible);
+    }
+
+    private void SyncDeckOverlayButtons(bool visible)
+    {
+        bool sdEnabled = IsConfigBoolTrue("giveawayStreamDeckEnabled", VarStreamDeckEnabled, false);
+        string sdBtnId = GetConfigString("giveawayStreamDeckButtonId", VarStreamDeckButtonId, "").Trim();
+        bool sdInvert = IsConfigBoolTrue("giveawayStreamDeckInvertState", VarStreamDeckInvertState, false);
+
+        bool odEnabled = IsConfigBoolTrue("giveawayOnlineDeckEnabled", VarOnlineDeckEnabled, false);
+        string odDeckId = GetConfigString("giveawayOnlineDeckId", VarOnlineDeckId, "").Trim();
+        string odItemId = GetConfigString("giveawayOnlineDeckItemId", VarOnlineDeckItemId, "").Trim();
+        bool odInvert = IsConfigBoolTrue("giveawayOnlineDeckInvertState", VarOnlineDeckInvertState, false);
+
+        SyncDeckOverlayButtonsWithConfig(visible, sdEnabled, sdBtnId, sdInvert, odEnabled, odDeckId, odItemId, odInvert);
+    }
+
+    private void SyncDeckOverlayButtonsWithConfig(
+        bool visible,
+        bool sdEnabled, string sdBtnId, bool sdInvert,
+        bool odEnabled, string odDeckId, string odItemId, bool odInvert)
+    {
+        if (sdEnabled && !string.IsNullOrWhiteSpace(sdBtnId))
+        {
+            int state = sdInvert ? (visible ? 0 : 1) : (visible ? 1 : 0);
+            TryInvokeStreamDeckSetState(sdBtnId.Trim(), state);
+        }
+
+        if (odEnabled && !string.IsNullOrWhiteSpace(odDeckId) && !string.IsNullOrWhiteSpace(odItemId))
+        {
+            int state = odInvert ? (visible ? 0 : 1) : (visible ? 1 : 0);
+            TryInvokeOnlineDeckSetState(odDeckId.Trim(), odItemId.Trim(), state);
+        }
+    }
+
+    private void SyncDeckIndicatorButtons(GiveawayState state)
+    {
+        bool sdEnabled = IsConfigBoolTrue("giveawayStreamDeckEnabled", VarStreamDeckEnabled, false);
+        string sdIndBtnId = GetConfigString("giveawayStreamDeckIndicatorButtonId", VarStreamDeckIndicatorButtonId, "").Trim();
+        bool sdInvert = IsConfigBoolTrue("giveawayStreamDeckInvertState", VarStreamDeckInvertState, false);
+
+        bool odEnabled = IsConfigBoolTrue("giveawayOnlineDeckEnabled", VarOnlineDeckEnabled, false);
+        string odDeckId = GetConfigString("giveawayOnlineDeckId", VarOnlineDeckId, "").Trim();
+        string odIndItemId = GetConfigString("giveawayOnlineDeckIndicatorItemId", VarOnlineDeckIndicatorItemId, "").Trim();
+        bool odInvert = IsConfigBoolTrue("giveawayOnlineDeckInvertState", VarOnlineDeckInvertState, false);
+
+        string titleFormat = GetConfigString("giveawayDeckIndicatorTitleFormat", VarDeckIndicatorTitleFormat, "👥 %participants%");
+        string idleTitle = GetConfigString("giveawayDeckIndicatorIdleTitle", VarDeckIndicatorIdleTitle, "—");
+
+        SyncDeckIndicatorButtonsWithConfig(
+            state,
+            sdEnabled, sdIndBtnId, sdInvert,
+            odEnabled, odDeckId, odIndItemId, odInvert,
+            titleFormat, idleTitle);
+    }
+
+    private void SyncDeckIndicatorButtonsWithConfig(
+        GiveawayState state,
+        bool sdEnabled, string sdIndBtnId, bool sdInvert,
+        bool odEnabled, string odDeckId, string odIndItemId, bool odInvert,
+        string titleFormat, string idleTitle)
+    {
+        bool hasSd = sdEnabled && !string.IsNullOrWhiteSpace(sdIndBtnId);
+        bool hasOd = odEnabled && !string.IsNullOrWhiteSpace(odDeckId) && !string.IsNullOrWhiteSpace(odIndItemId);
+        if (!hasSd && !hasOd) return;
+
+        bool isActive = state != null && !string.IsNullOrEmpty(state.Status) &&
+                        !string.Equals(state.Status, "IDLE", StringComparison.OrdinalIgnoreCase);
+
+        string title = FormatDeckIndicatorTitle(state, isActive, titleFormat, idleTitle);
+
+        if (hasSd)
+        {
+            int targetState = sdInvert ? (isActive ? 0 : 1) : (isActive ? 1 : 0);
+            TryInvokeStreamDeckSetState(sdIndBtnId.Trim(), targetState);
+            TryInvokeStreamDeckSetTitle(sdIndBtnId.Trim(), title, targetState);
+        }
+
+        if (hasOd)
+        {
+            int participants = (isActive && state != null && state.Participants != null) ? state.Participants.Count : 0;
+            // Streamer.bot Online Deck Indicators only have a single visual state (Default).
+            // Calling DeckItemSetState(..., 1) causes 'Deck item not found' on Indicator items.
+            TryInvokeOnlineDeckSetTitle(odDeckId.Trim(), odIndItemId.Trim(), title, null);
+            TryInvokeOnlineDeckSetValue(odDeckId.Trim(), odIndItemId.Trim(), participants);
+        }
+    }
+
+    private string FormatDeckIndicatorTitle(GiveawayState state, bool isActive, string titleFormat, string idleTitle)
+    {
+        if (!isActive)
+        {
+            string fallback = string.IsNullOrEmpty(idleTitle) ? "—" : idleTitle;
+            return fallback.Replace("\\n", "\n");
+        }
+
+        string fmt = string.IsNullOrEmpty(titleFormat) ? "👥 %participants%" : titleFormat;
+        int participants = (state != null && state.Participants != null) ? state.Participants.Count : 0;
+        int totalTickets = 0;
+        if (state != null && state.Participants != null)
+        {
+            for (int i = 0; i < state.Participants.Count; i++)
+                totalTickets += state.Participants[i].Tickets;
+        }
+        string status = (state != null && !string.IsNullOrEmpty(state.Status)) ? state.Status : "OPEN";
+        string prize = (state != null && !string.IsNullOrEmpty(state.Prize)) ? state.Prize : "";
+        string winner = (state != null && state.CurrentWinner != null && !string.IsNullOrEmpty(state.CurrentWinner.DisplayName))
+            ? state.CurrentWinner.DisplayName
+            : "";
+
+        return fmt
+            .Replace("%participants%", participants.ToString(CultureInfo.InvariantCulture))
+            .Replace("%tickets%", totalTickets.ToString(CultureInfo.InvariantCulture))
+            .Replace("%status%", status)
+            .Replace("%prize%", prize)
+            .Replace("%winner%", winner)
+            .Replace("\\n", "\n");
+    }
+
+    private bool TryInvokeStreamDeckSetState(string buttonId, int state)
+    {
+        return TryInvokeCphDeckMethod("StreamDeckSetState", new Type[] { typeof(string), typeof(int) }, new object[] { buttonId, state });
+    }
+
+    private bool TryInvokeStreamDeckSetTitle(string buttonId, string title, int state)
+    {
+        if (TryInvokeCphDeckMethod("StreamDeckSetTitle", new Type[] { typeof(string), typeof(string), typeof(int) }, new object[] { buttonId, title, state }))
+            return true;
+        return TryInvokeCphDeckMethod("StreamDeckSetTitle", new Type[] { typeof(string), typeof(string) }, new object[] { buttonId, title });
+    }
+
+    private bool TryInvokeOnlineDeckSetState(string deckId, string itemId, int state)
+    {
+        return TryInvokeCphDeckMethod("DeckItemSetState", new Type[] { typeof(string), typeof(string), typeof(int) }, new object[] { deckId, itemId, state });
+    }
+
+    private bool TryInvokeOnlineDeckSetTitle(string deckId, string itemId, string title, int? state)
+    {
+        if (TryInvokeCphDeckMethod("DeckItemSetTitle", new Type[] { typeof(string), typeof(string), typeof(string), typeof(string), typeof(int?) }, new object[] { deckId, itemId, title, null, state }))
+            return true;
+        return TryInvokeCphDeckMethod("DeckItemSetTitle", new Type[] { typeof(string), typeof(string), typeof(string) }, new object[] { deckId, itemId, title });
+    }
+
+    private bool TryInvokeOnlineDeckSetValue(string deckId, string itemId, int value)
+    {
+        try
+        {
+            if (CPH == null) return false;
+            MethodInfo[] methods = CPH.GetType().GetMethods(BindingFlags.Public | BindingFlags.Instance);
+            List<string> foundSigs = new List<string>();
+            for (int i = 0; i < methods.Length; i++)
+            {
+                MethodInfo m = methods[i];
+                if (!string.Equals(m.Name, "DeckItemSetValue", StringComparison.Ordinal)) continue;
+                ParameterInfo[] ps = m.GetParameters();
+                foundSigs.Add(m.Name + "(" + string.Join(", ", Array.ConvertAll(ps, p => p.ParameterType.Name + " " + p.Name)) + ")");
+                if (ps.Length < 3 || ps[0].ParameterType != typeof(string) || ps[1].ParameterType != typeof(string)) continue;
+
+                object convertedVal;
+                Type vt = Nullable.GetUnderlyingType(ps[2].ParameterType) ?? ps[2].ParameterType;
+                if (vt == typeof(int)) convertedVal = value;
+                else if (vt == typeof(double)) convertedVal = (double)value;
+                else if (vt == typeof(float)) convertedVal = (float)value;
+                else if (vt == typeof(decimal)) convertedVal = (decimal)value;
+                else if (vt == typeof(long)) convertedVal = (long)value;
+                else if (vt == typeof(string)) convertedVal = value.ToString(CultureInfo.InvariantCulture);
+                else if (vt == typeof(object)) convertedVal = value;
+                else continue;
+
+                object[] callArgs = new object[ps.Length];
+                callArgs[0] = deckId;
+                callArgs[1] = itemId;
+                callArgs[2] = convertedVal;
+                bool canCall = true;
+                for (int j = 3; j < ps.Length; j++)
+                {
+                    if (ps[j].HasDefaultValue) callArgs[j] = ps[j].DefaultValue;
+                    else if (!ps[j].ParameterType.IsValueType || Nullable.GetUnderlyingType(ps[j].ParameterType) != null) callArgs[j] = null;
+                    else { canCall = false; break; }
+                }
+                if (!canCall) continue;
+
+                m.Invoke(CPH, callArgs);
+                return true;
+            }
+            if (foundSigs.Count > 0)
+                CPH.LogWarn($"{LogTag} DeckItemSetValue overload not matched. Available: {string.Join(" | ", foundSigs)}");
+            else
+                DebugLog("Deck API method CPH.DeckItemSetValue not available on this Streamer.bot build.");
+            return false;
+        }
+        catch (Exception ex)
+        {
+            string msg = ex.InnerException != null ? ex.InnerException.Message : ex.Message;
+            CPH.LogWarn($"{LogTag} Deck sync call CPH.DeckItemSetValue failed: {SanitizeLogText(msg)}");
+            return false;
+        }
+    }
+
+    private bool TryInvokeCphDeckMethod(string methodName, Type[] paramTypes, object[] args)
+    {
+        try
+        {
+            if (CPH == null) return false;
+            MethodInfo mi = CPH.GetType().GetMethod(methodName, BindingFlags.Public | BindingFlags.Instance, null, paramTypes, null);
+            if (mi == null)
+            {
+                DebugLog($"Deck API method CPH.{methodName} not available on this Streamer.bot build.");
+                return false;
+            }
+            mi.Invoke(CPH, args);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            string msg = ex.InnerException != null ? ex.InnerException.Message : ex.Message;
+            CPH.LogWarn($"{LogTag} Deck sync call CPH.{methodName} failed: {SanitizeLogText(msg)}");
+            return false;
+        }
     }
 
     // =========================================================================
@@ -2968,6 +3321,7 @@ public class CPHInline
         {
             CPH.LogWarn($"{LogTag} WebSocket broadcast ({eventName}) failed: {SanitizeLogText(ex.Message)}");
         }
+        SyncDeckIndicatorButtons(state);
     }
 
     private void BroadcastEntryEvent(GiveawayState state, GiveawayParticipant entry, int addedTickets, double chancePct, int totalTickets, double totalWeight, string lang)
@@ -2998,6 +3352,7 @@ public class CPHInline
         {
             CPH.LogWarn($"{LogTag} WebSocket broadcast (GIVEAWAY_ENTRY) failed: {SanitizeLogText(ex.Message)}");
         }
+        SyncDeckIndicatorButtons(state);
     }
 
     private void BroadcastDrawEvent(GiveawayState state, GiveawayWinner winner, List<object> reelEntries, int drawDurationMs, bool isReroll, string lang)
@@ -3033,6 +3388,7 @@ public class CPHInline
         {
             CPH.LogWarn($"{LogTag} WebSocket broadcast (GIVEAWAY_DRAW) failed: {SanitizeLogText(ex.Message)}");
         }
+        SyncDeckIndicatorButtons(state);
     }
 
     private void BroadcastClaimEvent(GiveawayState state, GiveawayWinner winner, string lang)
@@ -3058,6 +3414,7 @@ public class CPHInline
         {
             CPH.LogWarn($"{LogTag} WebSocket broadcast (GIVEAWAY_CLAIM) failed: {SanitizeLogText(ex.Message)}");
         }
+        SyncDeckIndicatorButtons(state);
     }
 
     private void BroadcastClaimTimeoutEvent(string prize, GiveawayWinner winner, bool willAutoReroll, string lang)
@@ -5033,6 +5390,18 @@ public class CPHInline
         SyncArgIfPresent("giveawayJoinCommand", VarJoinCommand);
         SyncArgIfPresent("giveawayTickTimerId", VarTickTimerId);
 
+        SyncArgIfPresent("giveawayStreamDeckEnabled", VarStreamDeckEnabled);
+        SyncArgIfPresent("giveawayStreamDeckButtonId", VarStreamDeckButtonId);
+        SyncArgIfPresent("giveawayStreamDeckIndicatorButtonId", VarStreamDeckIndicatorButtonId);
+        SyncArgIfPresent("giveawayStreamDeckInvertState", VarStreamDeckInvertState);
+        SyncArgIfPresent("giveawayOnlineDeckEnabled", VarOnlineDeckEnabled);
+        SyncArgIfPresent("giveawayOnlineDeckId", VarOnlineDeckId);
+        SyncArgIfPresent("giveawayOnlineDeckItemId", VarOnlineDeckItemId);
+        SyncArgIfPresent("giveawayOnlineDeckIndicatorItemId", VarOnlineDeckIndicatorItemId);
+        SyncArgIfPresent("giveawayOnlineDeckInvertState", VarOnlineDeckInvertState);
+        SyncArgIfPresent("giveawayDeckIndicatorTitleFormat", VarDeckIndicatorTitleFormat);
+        SyncArgIfPresent("giveawayDeckIndicatorIdleTitle", VarDeckIndicatorIdleTitle);
+
         SyncArgIfPresent("giveawayTicketCost", VarTicketCost);
         SyncArgIfPresent("giveawayMinTicketsPerUser", VarMinTicketsPerUser);
         SyncArgIfPresent("giveawayMaxTicketsPerUser", VarMaxTicketsPerUser);
@@ -5807,6 +6176,19 @@ public class CPHInline
         public string DefaultTemplateKey { get; set; } = "";
         public List<GiveawayTemplate> Templates { get; set; } = new List<GiveawayTemplate>();
 
+        // 8. Stream Deck & Online Deck Sync
+        public bool StreamDeckEnabled { get; set; } = false;
+        public string StreamDeckButtonId { get; set; } = "";
+        public string StreamDeckIndicatorButtonId { get; set; } = "";
+        public bool StreamDeckInvertState { get; set; } = false;
+        public bool OnlineDeckEnabled { get; set; } = false;
+        public string OnlineDeckId { get; set; } = "";
+        public string OnlineDeckItemId { get; set; } = "";
+        public string OnlineDeckIndicatorItemId { get; set; } = "";
+        public bool OnlineDeckInvertState { get; set; } = false;
+        public string DeckIndicatorTitleFormat { get; set; } = "👥 %participants%";
+        public string DeckIndicatorIdleTitle { get; set; } = "—";
+
         public static PluginSettings CreateDefaults()
         {
             return new PluginSettings();
@@ -5825,6 +6207,18 @@ public class CPHInline
                 WinnerActionName = WinnerActionName,
                 JoinCommand = JoinCommand,
                 TickTimerId = TickTimerId,
+
+                StreamDeckEnabled = StreamDeckEnabled,
+                StreamDeckButtonId = StreamDeckButtonId,
+                StreamDeckIndicatorButtonId = StreamDeckIndicatorButtonId,
+                StreamDeckInvertState = StreamDeckInvertState,
+                OnlineDeckEnabled = OnlineDeckEnabled,
+                OnlineDeckId = OnlineDeckId,
+                OnlineDeckItemId = OnlineDeckItemId,
+                OnlineDeckIndicatorItemId = OnlineDeckIndicatorItemId,
+                OnlineDeckInvertState = OnlineDeckInvertState,
+                DeckIndicatorTitleFormat = DeckIndicatorTitleFormat,
+                DeckIndicatorIdleTitle = DeckIndicatorIdleTitle,
 
                 TicketCost = TicketCost,
                 MinTicketsPerUser = MinTicketsPerUser,
@@ -6045,6 +6439,18 @@ public class CPHInline
             case VarWinnerActionName: value = s.WinnerActionName; return true;
             case VarJoinCommand: value = s.JoinCommand; return true;
             case VarTickTimerId: value = s.TickTimerId; return true;
+
+            case VarStreamDeckEnabled: value = s.StreamDeckEnabled ? "true" : "false"; return true;
+            case VarStreamDeckButtonId: value = s.StreamDeckButtonId ?? ""; return true;
+            case VarStreamDeckIndicatorButtonId: value = s.StreamDeckIndicatorButtonId ?? ""; return true;
+            case VarStreamDeckInvertState: value = s.StreamDeckInvertState ? "true" : "false"; return true;
+            case VarOnlineDeckEnabled: value = s.OnlineDeckEnabled ? "true" : "false"; return true;
+            case VarOnlineDeckId: value = s.OnlineDeckId ?? ""; return true;
+            case VarOnlineDeckItemId: value = s.OnlineDeckItemId ?? ""; return true;
+            case VarOnlineDeckIndicatorItemId: value = s.OnlineDeckIndicatorItemId ?? ""; return true;
+            case VarOnlineDeckInvertState: value = s.OnlineDeckInvertState ? "true" : "false"; return true;
+            case VarDeckIndicatorTitleFormat: value = s.DeckIndicatorTitleFormat ?? "👥 %participants%"; return true;
+            case VarDeckIndicatorIdleTitle: value = s.DeckIndicatorIdleTitle ?? "—"; return true;
 
             case VarTicketCost: value = s.TicketCost.ToString(CultureInfo.InvariantCulture); return true;
             case VarMinTicketsPerUser: value = s.MinTicketsPerUser.ToString(CultureInfo.InvariantCulture); return true;
@@ -6658,6 +7064,17 @@ public class CPHInline
         {
             new PluginVarDescriptor(VarStateJson, "Live-State & Overlay", "string", "", "Aktueller Giveaway-Zustand inkl. Teilnehmer & Tickets (JSON)"),
             new PluginVarDescriptor(VarOverlayVisible, "Live-State & Overlay", "bool", "false", "Giveaway-Overlay aktuell sichtbar"),
+            new PluginVarDescriptor(VarStreamDeckEnabled, "Deck Sync", "bool", "false", "Elgato Stream Deck Sync aktiv"),
+            new PluginVarDescriptor(VarStreamDeckButtonId, "Deck Sync", "string", "", "Elgato Stream Deck Overlay-Toggle Button-ID"),
+            new PluginVarDescriptor(VarStreamDeckIndicatorButtonId, "Deck Sync", "string", "", "Elgato Stream Deck Indicator Button-ID (Status & Teilnehmer)"),
+            new PluginVarDescriptor(VarStreamDeckInvertState, "Deck Sync", "bool", "false", "Elgato Stream Deck Status invertieren (An=0, Aus=1)"),
+            new PluginVarDescriptor(VarOnlineDeckEnabled, "Deck Sync", "bool", "false", "Streamer.bot Online Deck Sync aktiv"),
+            new PluginVarDescriptor(VarOnlineDeckId, "Deck Sync", "string", "", "Streamer.bot Online Deck ID"),
+            new PluginVarDescriptor(VarOnlineDeckItemId, "Deck Sync", "string", "", "Streamer.bot Online Deck Overlay-Toggle Item-ID"),
+            new PluginVarDescriptor(VarOnlineDeckIndicatorItemId, "Deck Sync", "string", "", "Streamer.bot Online Deck Indicator Item-ID (Status & Teilnehmer)"),
+            new PluginVarDescriptor(VarOnlineDeckInvertState, "Deck Sync", "bool", "false", "Streamer.bot Online Deck Status invertieren (An=0, Aus=1)"),
+            new PluginVarDescriptor(VarDeckIndicatorTitleFormat, "Deck Sync", "string", "👥 %participants%", "Titel-Vorlage für Indicator-Button bei aktivem Giveaway"),
+            new PluginVarDescriptor(VarDeckIndicatorIdleTitle, "Deck Sync", "string", "—", "Titel für Indicator-Button bei IDLE"),
             new PluginVarDescriptor(VarRuntimeExcludedUsers, "Live-State & Overlay", "string", "[]", "Temporär ausgeschlossene User (JSON-Array)"),
             new PluginVarDescriptor(VarLanguage, "Basis & Tickets (Legacy)", "string", "de", "Gespeicherte Sprache (Legacy / Sync)"),
             new PluginVarDescriptor(VarDefaultPrize, "Basis & Tickets (Legacy)", "string", "", "Standard-Preis für neue Giveaways"),
@@ -7287,7 +7704,8 @@ public class CPHInline
           <StackPanel Orientation=""Horizontal"">
             <Button x:Name=""Tab1SubBtn0"" Content=""⚙️ Allgemein"" Style=""{StaticResource DarkButton}"" Margin=""0,0,8,0"" Padding=""14,6""/>
             <Button x:Name=""Tab1SubBtn1"" Content=""📋 Vorlagen"" Style=""{StaticResource DarkButton}"" Margin=""0,0,8,0"" Padding=""14,6""/>
-            <Button x:Name=""Tab1SubBtn2"" Content=""🔧 Erweitert (Variablen)"" Style=""{StaticResource DarkButton}"" Padding=""14,6""/>
+            <Button x:Name=""Tab1SubBtn2"" Content=""🔧 Erweitert (Variablen)"" Style=""{StaticResource DarkButton}"" Margin=""0,0,8,0"" Padding=""14,6""/>
+            <Button x:Name=""Tab1SubBtn3"" Content=""🎛️ Deck Sync"" Style=""{StaticResource DarkButton}"" Padding=""14,6""/>
           </StackPanel>
         </Border>
 
@@ -7728,6 +8146,111 @@ public class CPHInline
               </DockPanel>
             </Border>
           </Grid>
+        </Grid>
+
+        <!-- TAB 1 SUBMENÜ 3: DECK SYNC (STREAM DECK & ONLINE DECK) -->
+        <Grid x:Name=""Tab1SubPanel3"" Grid.Row=""2"" Visibility=""Collapsed"">
+          <Grid.RowDefinitions>
+            <RowDefinition Height=""*""/>
+            <RowDefinition Height=""12""/>
+            <RowDefinition Height=""Auto""/>
+          </Grid.RowDefinitions>
+
+          <Grid Grid.Row=""0"">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width=""*""/>
+              <ColumnDefinition Width=""16""/>
+              <ColumnDefinition Width=""*""/>
+            </Grid.ColumnDefinitions>
+
+            <!-- LINKE SPALTE: ELGATO STREAM DECK -->
+            <ScrollViewer Grid.Column=""0"" VerticalScrollBarVisibility=""Auto"" HorizontalScrollBarVisibility=""Disabled"">
+              <Border Style=""{StaticResource CardStyle}"" Margin=""0,0,4,0"">
+                <StackPanel>
+                  <TextBlock Text=""🎛️ ELGATO STREAM DECK (streamdeck.streamer.bot)"" Style=""{StaticResource CardTitleStyle}""/>
+                  <Border Height=""1"" Background=""#30303E"" Margin=""0,0,0,10""/>
+
+                  <CheckBox x:Name=""ChkStreamDeckEnabled"" Content=""Elgato Stream Deck Sync aktivieren"" Style=""{StaticResource DarkCheckBox}"" Margin=""0,0,0,10""/>
+
+                  <TextBlock Text=""Overlay-Toggle Button-ID (Action Switch)"" Style=""{StaticResource FieldLabelStyle}""/>
+                  <TextBox x:Name=""TxtStreamDeckButtonId"" Style=""{StaticResource DarkTextBox}"" Height=""30"" FontFamily=""Consolas"" Margin=""0,0,0,9""/>
+
+                  <TextBlock Text=""Optional: Indicator Button-ID (Status &amp; Teilnehmer)"" Style=""{StaticResource FieldLabelStyle}""/>
+                  <TextBox x:Name=""TxtStreamDeckIndicatorButtonId"" Style=""{StaticResource DarkTextBox}"" Height=""30"" FontFamily=""Consolas"" Margin=""0,0,0,9""/>
+
+                  <CheckBox x:Name=""ChkStreamDeckInvertState"" Content=""Button-Status invertieren (An = 0, Aus = 1)"" Style=""{StaticResource DarkCheckBox}"" Margin=""0,0,0,12""/>
+
+                  <TextBlock Text=""Live-Test (nutzt aktuelle Felder)"" Style=""{StaticResource FieldLabelStyle}""/>
+                  <Grid>
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width=""*""/> <ColumnDefinition Width=""6""/>
+                      <ColumnDefinition Width=""*""/> <ColumnDefinition Width=""6""/>
+                      <ColumnDefinition Width=""*""/>
+                    </Grid.ColumnDefinitions>
+                    <Button x:Name=""BtnTestStreamDeckOn"" Grid.Column=""0"" Content=""🧪 An"" Style=""{StaticResource GreenButton}"" Padding=""8,6""/>
+                    <Button x:Name=""BtnTestStreamDeckOff"" Grid.Column=""2"" Content=""🧪 Aus"" Style=""{StaticResource DarkButton}"" Padding=""8,6""/>
+                    <Button x:Name=""BtnTestStreamDeckIndicator"" Grid.Column=""4"" Content=""🧪 Indicator"" Style=""{StaticResource PrimaryButton}"" Padding=""8,6""/>
+                  </Grid>
+                </StackPanel>
+              </Border>
+            </ScrollViewer>
+
+            <!-- RECHTE SPALTE: STREAMER.BOT ONLINE DECK -->
+            <ScrollViewer Grid.Column=""2"" VerticalScrollBarVisibility=""Auto"" HorizontalScrollBarVisibility=""Disabled"">
+              <Border Style=""{StaticResource CardStyle}"" Margin=""0,0,4,0"">
+                <StackPanel>
+                  <TextBlock Text=""🌐 ONLINE DECK (decks.streamer.bot)"" Style=""{StaticResource CardTitleStyle}""/>
+                  <Border Height=""1"" Background=""#30303E"" Margin=""0,0,0,10""/>
+
+                  <CheckBox x:Name=""ChkOnlineDeckEnabled"" Content=""Online Deck Sync aktivieren"" Style=""{StaticResource DarkCheckBox}"" Margin=""0,0,0,10""/>
+
+                  <TextBlock Text=""Online Deck ID"" Style=""{StaticResource FieldLabelStyle}""/>
+                  <TextBox x:Name=""TxtOnlineDeckId"" Style=""{StaticResource DarkTextBox}"" Height=""30"" FontFamily=""Consolas"" Margin=""0,0,0,9""/>
+
+                  <TextBlock Text=""Overlay-Toggle Item-ID"" Style=""{StaticResource FieldLabelStyle}""/>
+                  <TextBox x:Name=""TxtOnlineDeckItemId"" Style=""{StaticResource DarkTextBox}"" Height=""30"" FontFamily=""Consolas"" Margin=""0,0,0,9""/>
+
+                  <TextBlock Text=""Optional: Indicator Item-ID (Status &amp; Teilnehmer)"" Style=""{StaticResource FieldLabelStyle}""/>
+                  <TextBox x:Name=""TxtOnlineDeckIndicatorItemId"" Style=""{StaticResource DarkTextBox}"" Height=""30"" FontFamily=""Consolas"" Margin=""0,0,0,9""/>
+
+                  <CheckBox x:Name=""ChkOnlineDeckInvertState"" Content=""Button-Status invertieren (An = 0, Aus = 1)"" Style=""{StaticResource DarkCheckBox}"" Margin=""0,0,0,12""/>
+
+                  <TextBlock Text=""Live-Test (nutzt aktuelle Felder)"" Style=""{StaticResource FieldLabelStyle}""/>
+                  <Grid>
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width=""*""/> <ColumnDefinition Width=""6""/>
+                      <ColumnDefinition Width=""*""/> <ColumnDefinition Width=""6""/>
+                      <ColumnDefinition Width=""*""/>
+                    </Grid.ColumnDefinitions>
+                    <Button x:Name=""BtnTestOnlineDeckOn"" Grid.Column=""0"" Content=""🧪 An"" Style=""{StaticResource GreenButton}"" Padding=""8,6""/>
+                    <Button x:Name=""BtnTestOnlineDeckOff"" Grid.Column=""2"" Content=""🧪 Aus"" Style=""{StaticResource DarkButton}"" Padding=""8,6""/>
+                    <Button x:Name=""BtnTestOnlineDeckIndicator"" Grid.Column=""4"" Content=""🧪 Indicator"" Style=""{StaticResource PrimaryButton}"" Padding=""8,6""/>
+                  </Grid>
+                </StackPanel>
+              </Border>
+            </ScrollViewer>
+          </Grid>
+
+          <!-- GEMEINSAME INDICATOR-FORMATIERUNG -->
+          <Border Grid.Row=""2"" Style=""{StaticResource CardStyle}"" Padding=""14,10"">
+            <StackPanel>
+              <TextBlock Text=""📊 INDICATOR-BUTTON FORMAT (OPTIONAL)"" Style=""{StaticResource CardTitleStyle}""/>
+              <Grid Margin=""0,4,0,4"">
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width=""*""/> <ColumnDefinition Width=""14""/> <ColumnDefinition Width=""*""/>
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column=""0"">
+                  <TextBlock Text=""Titel-Vorlage bei aktivem Giveaway"" Style=""{StaticResource FieldLabelStyle}""/>
+                  <TextBox x:Name=""TxtDeckIndicatorTitleFormat"" Style=""{StaticResource DarkTextBox}"" Height=""30""/>
+                </StackPanel>
+                <StackPanel Grid.Column=""2"">
+                  <TextBlock Text=""Titel bei IDLE (kein Giveaway aktiv)"" Style=""{StaticResource FieldLabelStyle}""/>
+                  <TextBox x:Name=""TxtDeckIndicatorIdleTitle"" Style=""{StaticResource DarkTextBox}"" Height=""30""/>
+                </StackPanel>
+              </Grid>
+              <TextBlock Text=""Platzhalter: %participants%, %tickets%, %status%, %prize%, %winner%, \n (Zeilenumbruch)"" Style=""{StaticResource HintStyle}""/>
+            </StackPanel>
+          </Border>
         </Grid>
       </Grid>
 
@@ -8483,14 +9006,36 @@ public class CPHInline
         {
             (Button)win.FindName("Tab1SubBtn0"),
             (Button)win.FindName("Tab1SubBtn1"),
-            (Button)win.FindName("Tab1SubBtn2")
+            (Button)win.FindName("Tab1SubBtn2"),
+            (Button)win.FindName("Tab1SubBtn3")
         };
         var tab1SubPanels = new UIElement[]
         {
             (UIElement)win.FindName("Tab1SubPanel0"),
             (UIElement)win.FindName("Tab1SubPanel1"),
-            (UIElement)win.FindName("Tab1SubPanel2")
+            (UIElement)win.FindName("Tab1SubPanel2"),
+            (UIElement)win.FindName("Tab1SubPanel3")
         };
+
+        var chkStreamDeckEnabled = (CheckBox)win.FindName("ChkStreamDeckEnabled");
+        var txtStreamDeckButtonId = (TextBox)win.FindName("TxtStreamDeckButtonId");
+        var txtStreamDeckIndicatorButtonId = (TextBox)win.FindName("TxtStreamDeckIndicatorButtonId");
+        var chkStreamDeckInvertState = (CheckBox)win.FindName("ChkStreamDeckInvertState");
+        var btnTestStreamDeckOn = (Button)win.FindName("BtnTestStreamDeckOn");
+        var btnTestStreamDeckOff = (Button)win.FindName("BtnTestStreamDeckOff");
+        var btnTestStreamDeckIndicator = (Button)win.FindName("BtnTestStreamDeckIndicator");
+
+        var chkOnlineDeckEnabled = (CheckBox)win.FindName("ChkOnlineDeckEnabled");
+        var txtOnlineDeckId = (TextBox)win.FindName("TxtOnlineDeckId");
+        var txtOnlineDeckItemId = (TextBox)win.FindName("TxtOnlineDeckItemId");
+        var txtOnlineDeckIndicatorItemId = (TextBox)win.FindName("TxtOnlineDeckIndicatorItemId");
+        var chkOnlineDeckInvertState = (CheckBox)win.FindName("ChkOnlineDeckInvertState");
+        var btnTestOnlineDeckOn = (Button)win.FindName("BtnTestOnlineDeckOn");
+        var btnTestOnlineDeckOff = (Button)win.FindName("BtnTestOnlineDeckOff");
+        var btnTestOnlineDeckIndicator = (Button)win.FindName("BtnTestOnlineDeckIndicator");
+
+        var txtDeckIndicatorTitleFormat = (TextBox)win.FindName("TxtDeckIndicatorTitleFormat");
+        var txtDeckIndicatorIdleTitle = (TextBox)win.FindName("TxtDeckIndicatorIdleTitle");
 
         var cmbVarCat = (ComboBox)win.FindName("CmbVarCat");
         var txtVarSearch = (TextBox)win.FindName("TxtVarSearch");
@@ -9061,6 +9606,62 @@ public class CPHInline
         tab1SubBtns[0].Click += delegate { selectTab1Sub(0); };
         tab1SubBtns[1].Click += delegate { selectTab1Sub(1); };
         tab1SubBtns[2].Click += delegate { selectTab1Sub(2); };
+        tab1SubBtns[3].Click += delegate { selectTab1Sub(3); };
+
+        btnTestStreamDeckOn.Click += delegate
+        {
+            string btnId = (txtStreamDeckButtonId.Text ?? "").Trim();
+            if (string.IsNullOrEmpty(btnId)) { txtStatus.Text = "Bitte zuerst eine Stream Deck Button-ID eingeben."; return; }
+            bool inv = chkStreamDeckInvertState.IsChecked == true;
+            SyncDeckOverlayButtonsWithConfig(true, true, btnId, inv, false, "", "", false);
+            txtStatus.Text = "Stream Deck Test gesendet: Overlay AN (State " + (inv ? "0" : "1") + ").";
+        };
+        btnTestStreamDeckOff.Click += delegate
+        {
+            string btnId = (txtStreamDeckButtonId.Text ?? "").Trim();
+            if (string.IsNullOrEmpty(btnId)) { txtStatus.Text = "Bitte zuerst eine Stream Deck Button-ID eingeben."; return; }
+            bool inv = chkStreamDeckInvertState.IsChecked == true;
+            SyncDeckOverlayButtonsWithConfig(false, true, btnId, inv, false, "", "", false);
+            txtStatus.Text = "Stream Deck Test gesendet: Overlay AUS (State " + (inv ? "1" : "0") + ").";
+        };
+        btnTestStreamDeckIndicator.Click += delegate
+        {
+            string btnId = (txtStreamDeckIndicatorButtonId.Text ?? "").Trim();
+            if (string.IsNullOrEmpty(btnId)) { txtStatus.Text = "Bitte zuerst eine Stream Deck Indicator Button-ID eingeben."; return; }
+            bool inv = chkStreamDeckInvertState.IsChecked == true;
+            var demoState = new GiveawayState { Status = "OPEN", Prize = "Test-Giveaway", Participants = new List<GiveawayParticipant> { new GiveawayParticipant { DisplayName = "Link", Tickets = 3 }, new GiveawayParticipant { DisplayName = "Zelda", Tickets = 5 } } };
+            SyncDeckIndicatorButtonsWithConfig(demoState, true, btnId, inv, false, "", "", false, txtDeckIndicatorTitleFormat.Text, txtDeckIndicatorIdleTitle.Text);
+            txtStatus.Text = "Stream Deck Indicator Test gesendet (2 Teilnehmer, 8 Tickets).";
+        };
+
+        btnTestOnlineDeckOn.Click += delegate
+        {
+            string dId = (txtOnlineDeckId.Text ?? "").Trim();
+            string iId = (txtOnlineDeckItemId.Text ?? "").Trim();
+            if (string.IsNullOrEmpty(dId) || string.IsNullOrEmpty(iId)) { txtStatus.Text = "Bitte Online Deck ID und Overlay Item-ID eingeben."; return; }
+            bool inv = chkOnlineDeckInvertState.IsChecked == true;
+            SyncDeckOverlayButtonsWithConfig(true, false, "", false, true, dId, iId, inv);
+            txtStatus.Text = "Online Deck Test gesendet: Overlay AN (State " + (inv ? "0" : "1") + ").";
+        };
+        btnTestOnlineDeckOff.Click += delegate
+        {
+            string dId = (txtOnlineDeckId.Text ?? "").Trim();
+            string iId = (txtOnlineDeckItemId.Text ?? "").Trim();
+            if (string.IsNullOrEmpty(dId) || string.IsNullOrEmpty(iId)) { txtStatus.Text = "Bitte Online Deck ID und Overlay Item-ID eingeben."; return; }
+            bool inv = chkOnlineDeckInvertState.IsChecked == true;
+            SyncDeckOverlayButtonsWithConfig(false, false, "", false, true, dId, iId, inv);
+            txtStatus.Text = "Online Deck Test gesendet: Overlay AUS (State " + (inv ? "1" : "0") + ").";
+        };
+        btnTestOnlineDeckIndicator.Click += delegate
+        {
+            string dId = (txtOnlineDeckId.Text ?? "").Trim();
+            string iId = (txtOnlineDeckIndicatorItemId.Text ?? "").Trim();
+            if (string.IsNullOrEmpty(dId) || string.IsNullOrEmpty(iId)) { txtStatus.Text = "Bitte Online Deck ID und Indicator Item-ID eingeben."; return; }
+            bool inv = chkOnlineDeckInvertState.IsChecked == true;
+            var demoState = new GiveawayState { Status = "OPEN", Prize = "Test-Giveaway", Participants = new List<GiveawayParticipant> { new GiveawayParticipant { DisplayName = "Link", Tickets = 3 }, new GiveawayParticipant { DisplayName = "Zelda", Tickets = 5 } } };
+            SyncDeckIndicatorButtonsWithConfig(demoState, false, "", false, true, dId, iId, inv, txtDeckIndicatorTitleFormat.Text, txtDeckIndicatorIdleTitle.Text);
+            txtStatus.Text = "Online Deck Indicator Test gesendet (2 Teilnehmer, 8 Tickets).";
+        };
         selectTab1Sub(0);
 
         cmbVarCat.SelectionChanged += delegate { if (!suppressPluginVarCatChange) refreshPluginVarsList(false); };
@@ -9483,6 +10084,18 @@ public class CPHInline
             chkAutoDrawOnClose.IsChecked = s.AutoDrawOnClose;
             chkOverlayAutoShow.IsChecked = s.OverlayAutoShow;
             chkAnnounceEntries.IsChecked = s.AnnounceEntries;
+
+            chkStreamDeckEnabled.IsChecked = s.StreamDeckEnabled;
+            txtStreamDeckButtonId.Text = s.StreamDeckButtonId ?? "";
+            txtStreamDeckIndicatorButtonId.Text = s.StreamDeckIndicatorButtonId ?? "";
+            chkStreamDeckInvertState.IsChecked = s.StreamDeckInvertState;
+            chkOnlineDeckEnabled.IsChecked = s.OnlineDeckEnabled;
+            txtOnlineDeckId.Text = s.OnlineDeckId ?? "";
+            txtOnlineDeckItemId.Text = s.OnlineDeckItemId ?? "";
+            txtOnlineDeckIndicatorItemId.Text = s.OnlineDeckIndicatorItemId ?? "";
+            chkOnlineDeckInvertState.IsChecked = s.OnlineDeckInvertState;
+            txtDeckIndicatorTitleFormat.Text = string.IsNullOrEmpty(s.DeckIndicatorTitleFormat) ? "👥 %participants%" : s.DeckIndicatorTitleFormat;
+            txtDeckIndicatorIdleTitle.Text = string.IsNullOrEmpty(s.DeckIndicatorIdleTitle) ? "—" : s.DeckIndicatorIdleTitle;
 
             txtTicketCost.Text = s.TicketCost.ToString(CultureInfo.InvariantCulture);
             txtMinTickets.Text = s.MinTicketsPerUser.ToString(CultureInfo.InvariantCulture);
@@ -10244,6 +10857,18 @@ public class CPHInline
             working.AutoDrawOnClose = chkAutoDrawOnClose.IsChecked == true;
             working.OverlayAutoShow = chkOverlayAutoShow.IsChecked == true;
             working.AnnounceEntries = chkAnnounceEntries.IsChecked == true;
+
+            working.StreamDeckEnabled = chkStreamDeckEnabled.IsChecked == true;
+            working.StreamDeckButtonId = (txtStreamDeckButtonId.Text ?? "").Trim();
+            working.StreamDeckIndicatorButtonId = (txtStreamDeckIndicatorButtonId.Text ?? "").Trim();
+            working.StreamDeckInvertState = chkStreamDeckInvertState.IsChecked == true;
+            working.OnlineDeckEnabled = chkOnlineDeckEnabled.IsChecked == true;
+            working.OnlineDeckId = (txtOnlineDeckId.Text ?? "").Trim();
+            working.OnlineDeckItemId = (txtOnlineDeckItemId.Text ?? "").Trim();
+            working.OnlineDeckIndicatorItemId = (txtOnlineDeckIndicatorItemId.Text ?? "").Trim();
+            working.OnlineDeckInvertState = chkOnlineDeckInvertState.IsChecked == true;
+            working.DeckIndicatorTitleFormat = string.IsNullOrWhiteSpace(txtDeckIndicatorTitleFormat.Text) ? "👥 %participants%" : txtDeckIndicatorTitleFormat.Text;
+            working.DeckIndicatorIdleTitle = string.IsNullOrWhiteSpace(txtDeckIndicatorIdleTitle.Text) ? "—" : txtDeckIndicatorIdleTitle.Text;
 
             working.TicketCost = cost;
             working.MinTicketsPerUser = minT;

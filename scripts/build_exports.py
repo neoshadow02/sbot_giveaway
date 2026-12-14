@@ -46,6 +46,12 @@ MY_TICKETS_ACTION_ID = stable_guid("action:my_tickets")
 CHECK_RANK_ACTION_ID = stable_guid("action:check_rank")
 CONTROL_ACTION_ID = stable_guid("action:control")
 TICK_TIMER_ACTION_ID = stable_guid("action:tick_timer")
+DECK_OVERLAY_TOGGLE_ACTION_ID = stable_guid("action:deck_overlay_toggle")
+DECK_START_TEMPLATE_ACTION_ID = stable_guid("action:deck_start_template")
+DECK_CLOSE_ACTION_ID = stable_guid("action:deck_close")
+DECK_DRAW_ACTION_ID = stable_guid("action:deck_draw")
+DECK_REROLL_ACTION_ID = stable_guid("action:deck_reroll")
+DECK_CANCEL_ACTION_ID = stable_guid("action:deck_cancel")
 
 # Matches DefaultTickTimerId in main.cs!
 TICK_TIMER_ID = "d7a807d4-37f7-5b15-9942-34a1c3f90b10"
@@ -411,6 +417,90 @@ def build_export_objects(main_cs_bytes: bytes, version: str):
             triggers=[make_timer_trigger(TICK_TIMER_ID, stable_guid("trig:tick_timer"))],
             sub_actions=[
                 make_exec_method("TimerTick", stable_guid("sub:tick_exec"), 0),
+            ],
+        ),
+        make_action(
+            action_id=DECK_OVERLAY_TOGGLE_ACTION_ID,
+            name="[Giveaway] - Overlay Toggle (Stream Deck / Online Deck)",
+            group="[sbot_giveaway] Giveaway - Deck Actions",
+            sub_actions=[
+                make_comment(
+                    "Optional Deck Trigger: Bind this action to an Elgato Stream Deck Action Switch or Online Deck Toggle button. Configure Button/Deck/Item IDs in Settings GUI -> Tab 1 -> Deck Sync.",
+                    "#38BDF8",
+                    stable_guid("sub:deck_overlay_toggle_comment"),
+                    0,
+                ),
+                make_exec_method("ToggleOverlayVisibility", stable_guid("sub:deck_overlay_toggle_exec"), 1),
+            ],
+        ),
+        make_action(
+            action_id=DECK_START_TEMPLATE_ACTION_ID,
+            name="[Giveaway] - Start Template (Stream Deck / Online Deck)",
+            group="[sbot_giveaway] Giveaway - Deck Actions",
+            sub_actions=[
+                make_comment(
+                    "Optional Deck Trigger: Bind to a Stream Deck / Online Deck button. Pass argument 'giveawayTemplate' = <templateKey> (or leave empty for Default Template).",
+                    "#38BDF8",
+                    stable_guid("sub:deck_start_template_comment"),
+                    0,
+                ),
+                make_exec_method("StartGiveaway", stable_guid("sub:deck_start_template_exec"), 1),
+            ],
+        ),
+        make_action(
+            action_id=DECK_CLOSE_ACTION_ID,
+            name="[Giveaway] - Close (Stream Deck / Online Deck)",
+            group="[sbot_giveaway] Giveaway - Deck Actions",
+            sub_actions=[
+                make_comment(
+                    "Optional Deck Trigger: Bind to a Stream Deck / Online Deck button to close ticket entries for the active giveaway.",
+                    "#38BDF8",
+                    stable_guid("sub:deck_close_comment"),
+                    0,
+                ),
+                make_exec_method("CloseGiveaway", stable_guid("sub:deck_close_exec"), 1),
+            ],
+        ),
+        make_action(
+            action_id=DECK_DRAW_ACTION_ID,
+            name="[Giveaway] - Draw Winner (Stream Deck / Online Deck)",
+            group="[sbot_giveaway] Giveaway - Deck Actions",
+            sub_actions=[
+                make_comment(
+                    "Optional Deck Trigger: Bind to a Stream Deck / Online Deck button to draw a winner.",
+                    "#38BDF8",
+                    stable_guid("sub:deck_draw_comment"),
+                    0,
+                ),
+                make_exec_method("DrawWinner", stable_guid("sub:deck_draw_exec"), 1),
+            ],
+        ),
+        make_action(
+            action_id=DECK_REROLL_ACTION_ID,
+            name="[Giveaway] - Reroll Winner (Stream Deck / Online Deck)",
+            group="[sbot_giveaway] Giveaway - Deck Actions",
+            sub_actions=[
+                make_comment(
+                    "Optional Deck Trigger: Bind to a Stream Deck / Online Deck button to reroll the current winner.",
+                    "#38BDF8",
+                    stable_guid("sub:deck_reroll_comment"),
+                    0,
+                ),
+                make_exec_method("RerollWinner", stable_guid("sub:deck_reroll_exec"), 1),
+            ],
+        ),
+        make_action(
+            action_id=DECK_CANCEL_ACTION_ID,
+            name="[Giveaway] - Cancel (Stream Deck / Online Deck)",
+            group="[sbot_giveaway] Giveaway - Deck Actions",
+            sub_actions=[
+                make_comment(
+                    "Optional Deck Trigger: Bind to a Stream Deck / Online Deck button to cancel the active giveaway (refunds tickets if RefundOnCancel is enabled).",
+                    "#38BDF8",
+                    stable_guid("sub:deck_cancel_comment"),
+                    0,
+                ),
+                make_exec_method("CancelGiveaway", stable_guid("sub:deck_cancel_exec"), 1),
             ],
         ),
     ]

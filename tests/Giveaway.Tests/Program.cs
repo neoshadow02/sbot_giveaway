@@ -60,6 +60,10 @@ public class MockCph
     public List<string> SentMessages = new List<string>();
     public List<string> Broadcasts = new List<string>();
     public List<string> ExecutedActions = new List<string>();
+    public List<string> StreamDeckStateCalls = new List<string>();
+    public List<string> StreamDeckTitleCalls = new List<string>();
+    public List<string> OnlineDeckStateCalls = new List<string>();
+    public List<string> OnlineDeckTitleCalls = new List<string>();
     public Dictionary<string, bool> TimerStates = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
     public int TotalWaitMs = 0;
 
@@ -173,6 +177,10 @@ public class MockCph
 
     public void WebsocketBroadcastJson(string json) { Broadcasts.Add(json); }
     public void RunAction(string actionName, bool runImmediately = true) { ExecutedActions.Add(actionName); }
+    public void StreamDeckSetState(string buttonId, int state) { StreamDeckStateCalls.Add(buttonId + ":" + state); }
+    public void StreamDeckSetTitle(string buttonId, string title) { StreamDeckTitleCalls.Add(buttonId + ":" + title); }
+    public void DeckItemSetState(string deckId, string itemId, int state) { OnlineDeckStateCalls.Add(deckId + "/" + itemId + ":" + state); }
+    public void DeckItemSetTitle(string deckId, string itemId, string title, string color = null, int? state = null) { OnlineDeckTitleCalls.Add(deckId + "/" + itemId + ":" + title); }
     public void Wait(int ms) { TotalWaitMs += ms; }
     public void SendMessage(string message, bool bot = true) { SentMessages.Add(message); }
     public void LogInfo(string msg) { Logs.Add("INFO: " + msg); }
@@ -1681,6 +1689,85 @@ public class Program
                 // Empty system returns only fallback if given, or empty list
                 var emptyRanks = sut.TestLoadMultirankRanks("", "");
                 AssertEqual(0, emptyRanks.Count, "Empty system & rank should return empty list");
+            });
+
+            // 29. Deck Sync: Stream Deck + Online Deck Overlay Toggle, IDLE Guard, Indicator & Invert
+            RunTest("DeckSync_OverlayToggle_IdleGuard_Indicator_And_Invert", () =>
+            {
+                string dir = Path.Combine(tempDir, "deck_sync");
+                Directory.CreateDirectory(dir);
+                var sut = CreateSut(dir, "de");
+
+                var cfg = new CPHInline.PluginSettings
+                {
+                    Language = "de",
+                    CurrencySystem = "none",
+                    OverlayAutoShow = true,
+                    StreamDeckEnabled = true,
+                    StreamDeckButtonId = "sd_overlay_btn",
+                    StreamDeckIndicatorButtonId = "sd_ind_btn",
+                    StreamDeckInvertState = false,
+                    OnlineDeckEnabled = true,
+                    OnlineDeckId = "deck_main",
+                    OnlineDeckItemId = "od_overlay_item",
+                    OnlineDeckIndicatorItemId = "od_ind_item",
+                    OnlineDeckInvertState = true,
+                    DeckIndicatorTitleFormat = "👥 %participants%\\n🎟️ %tickets%",
+                    DeckIndicatorIdleTitle = "—"
+                };
+                AssertTrue(sut.TestSaveSettings(cfg), "SaveSettings with Deck Sync config must succeed");
+
+                // 1) IDLE Guard: pressing ToggleOverlayVisibility while IDLE must keep overlay false and force Off state
+                sut.CPH.Args = new Dictionary<string, object>();
+                sut.ToggleOverlayVisibility();
+                AssertEqual(false, sut.CPH.GetGlobalVar<bool>("sbot_giveaway_overlay_visible", true), "IDLE guard must keep overlay_visible=false");
+                AssertTrue(sut.CPH.StreamDeckStateCalls.Contains("sd_overlay_btn:0"), "Elgato button must be forced to 0 on IDLE");
+                AssertTrue(sut.CPH.OnlineDeckStateCalls.Contains("deck_main/od_overlay_item:1"), "Online Deck inverted button must be forced to 1 (Off) on IDLE");
+
+                // 2) Start Giveaway -> Overlay visible=true, both Overlay buttons On, Indicator active with 0 participants
+                sut.CPH.StreamDeckStateCalls.Clear();
+                sut.CPH.StreamDeckTitleCalls.Clear();
+                sut.CPH.OnlineDeckStateCalls.Clear();
+                sut.CPH.OnlineDeckTitleCalls.Clear();
+                sut.CPH.Args = new Dictionary<string, object> { { "rawInput", "start" } };
+                sut.HandleGiveawayCommand();
+                AssertEqual(true, sut.CPH.GetGlobalVar<bool>("sbot_giveaway_overlay_visible", true), "Start must set overlay_visible=true");
+                AssertTrue(sut.CPH.StreamDeckStateCalls.Contains("sd_overlay_btn:1"), "Elgato overlay button must switch to 1 on start");
+                AssertTrue(sut.CPH.OnlineDeckStateCalls.Contains("deck_main/od_overlay_item:0"), "Online Deck inverted overlay button must switch to 0 (On) on start");
+                AssertTrue(sut.CPH.StreamDeckTitleCalls.Contains("sd_ind_btn:👥 0\n🎟️ 0"), "Elgato indicator title must show 0 participants & 0 tickets");
+                AssertTrue(sut.CPH.OnlineDeckTitleCalls.Contains("deck_main/od_ind_item:👥 0\n🎟️ 0"), "Online Deck indicator title must show 0 participants & 0 tickets");
+
+                // 3) User joins -> Indicator updates to 1 participant
+                sut.CPH.StreamDeckTitleCalls.Clear();
+                sut.CPH.OnlineDeckTitleCalls.Clear();
+                sut.CPH.Args = new Dictionary<string, object> { { "user", "Link" }, { "userId", "1001" }, { "rawInput", "" } };
+                sut.JoinGiveaway();
+                AssertTrue(sut.CPH.StreamDeckTitleCalls.Contains("sd_ind_btn:👥 1\n🎟️ 1"), "Elgato indicator must update on join");
+                AssertTrue(sut.CPH.OnlineDeckTitleCalls.Contains("deck_main/od_ind_item:👥 1\n🎟️ 1"), "Online Deck indicator must update on join");
+
+                // 4) ToggleOverlayVisibility while active -> flips true -> false, then false -> true
+                sut.CPH.StreamDeckStateCalls.Clear();
+                sut.CPH.OnlineDeckStateCalls.Clear();
+                sut.CPH.Args = new Dictionary<string, object>();
+                sut.ToggleOverlayVisibility();
+                AssertEqual(false, sut.CPH.GetGlobalVar<bool>("sbot_giveaway_overlay_visible", true), "Toggle must hide active overlay");
+                AssertTrue(sut.CPH.StreamDeckStateCalls.Contains("sd_overlay_btn:0"), "Elgato overlay button must switch to 0 on toggle off");
+                AssertTrue(sut.CPH.OnlineDeckStateCalls.Contains("deck_main/od_overlay_item:1"), "Online Deck inverted overlay button must switch to 1 on toggle off");
+
+                sut.ToggleOverlayVisibility();
+                AssertEqual(true, sut.CPH.GetGlobalVar<bool>("sbot_giveaway_overlay_visible", true), "Second toggle must show active overlay again");
+
+                // 5) Cancel -> Overlay Off, Indicator back to IDLE ("—")
+                sut.CPH.StreamDeckStateCalls.Clear();
+                sut.CPH.StreamDeckTitleCalls.Clear();
+                sut.CPH.OnlineDeckStateCalls.Clear();
+                sut.CPH.OnlineDeckTitleCalls.Clear();
+                sut.CPH.Args = new Dictionary<string, object>();
+                sut.CancelGiveaway();
+                AssertEqual(false, sut.CPH.GetGlobalVar<bool>("sbot_giveaway_overlay_visible", true), "Cancel must hide overlay");
+                AssertTrue(sut.CPH.StreamDeckStateCalls.Contains("sd_overlay_btn:0"), "Cancel must switch Elgato overlay button to 0");
+                AssertTrue(sut.CPH.StreamDeckTitleCalls.Contains("sd_ind_btn:—"), "Cancel must reset Elgato indicator title to IDLE");
+                AssertTrue(sut.CPH.OnlineDeckTitleCalls.Contains("deck_main/od_ind_item:—"), "Cancel must reset Online Deck indicator title to IDLE");
             });
         }
         finally

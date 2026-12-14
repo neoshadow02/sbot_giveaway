@@ -289,9 +289,11 @@ public class Program
 
     private static string BuildSha256Sums(string updatePayload, string importPayload = null)
     {
-        using var sha = System.Security.Cryptography.SHA256.Create();
-        string HashOf(string s) => BitConverter.ToString(sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes(s ?? ""))).Replace("-", "").ToLowerInvariant();
-        return $"{HashOf(importPayload ?? updatePayload)}  import.sb\n{HashOf(updatePayload)}  update.sb\n";
+        using (var sha = System.Security.Cryptography.SHA256.Create())
+        {
+            Func<string, string> hashOf = s => BitConverter.ToString(sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes(s ?? ""))).Replace("-", "").ToLowerInvariant();
+            return $"{hashOf(importPayload ?? updatePayload)}  import.sb\n{hashOf(updatePayload)}  update.sb\n";
+        }
     }
 
     private static string BuildValidSbaePayload(string version = "1.1.0")

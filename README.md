@@ -6,6 +6,8 @@
 ![Version](https://img.shields.io/badge/Version-v2.1.0-0284c7)
 ![License](https://img.shields.io/badge/License-Apache--2.0-lightgrey)
 
+> 🧩 **Tipp:** Dieses Plugin lässt sich auch per 1-Klick über das **[Streamer.bot Plugin Center](https://github.com/neoshadow02/sbot_plugin_center)** installieren und aktuell halten.
+
 Ein vollständiges, modulares **Giveaway-System für Streamer.bot v1.0.7+** (C# 7.3 / .NET Framework 4.8) mit **nativer Dark-Mode WPF Settings-GUI (6 Tabs)**, gewichteten Tickets, Rollen-Multiplikatoren, flexiblen Teilnahmekriterien & Ausschlüssen (`sbot_multirank`), dualer Währungs-Unterstützung (**Streamer.bot User-Variablen** + **StreamElements API v2**), **`!claim`-Gewinnerbestätigung**, **8 Sprachen (+ `custom`)**, **Dual-Channel GitHub Auto-Updater (`Stable` / `Dev` + Rollback)** sowie nahtloser Anbindung an das **Zelda: Breath of the Wild Giveaway-Overlay** (`sbot_overlay_zelda`).
 
 ---

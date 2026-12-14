@@ -733,7 +733,7 @@ public class Program
                 sut.RequestedDownloadUrls.Clear();
                 sut.CPH.Args["rawInput"] = "full";
                 sut.DownloadUpdate();
-                AssertEqual(1, sut.RequestedDownloadUrls.Count, "Full flag should request import.sb directly");
+                AssertEqual(2, sut.RequestedDownloadUrls.Count, "Full flag should request import.sb directly and verify SHA256SUMS");
                 AssertTrue(sut.RequestedDownloadUrls[0].EndsWith("/v9.9.0/import.sb"), "Full flag URL must be import.sb");
             });
 

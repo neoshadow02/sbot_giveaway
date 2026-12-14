@@ -287,6 +287,13 @@ public class Program
         if (!condition) throw new Exception(message);
     }
 
+    private static string BuildSha256Sums(string updatePayload, string importPayload = null)
+    {
+        using var sha = System.Security.Cryptography.SHA256.Create();
+        string HashOf(string s) => BitConverter.ToString(sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes(s ?? ""))).Replace("-", "").ToLowerInvariant();
+        return $"{HashOf(importPayload ?? updatePayload)}  import.sb\n{HashOf(updatePayload)}  update.sb\n";
+    }
+
     private static string BuildValidSbaePayload(string version = "1.1.0")
     {
         string json = "{\"version\":24,\"exportedFrom\":\"1.0.7\",\"minimumVersion\":\"1.0.0-alpha.1\",\"meta\":{\"name\":\"Giveaway\",\"version\":\"" + version + "\"},\"data\":{\"actions\":[]}}";
@@ -665,8 +672,9 @@ public class Program
                 var sut = CreateSut(tempDir, "de");
                 sut.CPH.Globals["sbot_giveaway_giveawayUpdateChannel"] = "stable";
                 string validPayload = BuildValidSbaePayload("9.9.0");
+                string validShaSums = BuildSha256Sums(validPayload, validPayload);
                 sut.MockFetchReleaseJson = (url, t) => "{\"tag_name\":\"v9.9.0\",\"html_url\":\"https://github.com/neoshadow02/sbot_giveaway/releases/tag/v9.9.0\"}";
-                sut.MockDownloadImport = (url, t) => url.EndsWith("/update.sb") ? validPayload : validPayload;
+                sut.MockDownloadImport = (url, t) => url.EndsWith("/SHA256SUMS") ? validShaSums : validPayload;
 
                 // Viewer denied
                 SetUserArgs(sut.CPH, "101", "viewer1", "Viewer1", role: "1");
@@ -711,7 +719,7 @@ public class Program
 
                 // Fallback to import.sb when update.sb missing
                 sut.RequestedDownloadUrls.Clear();
-                sut.MockDownloadImport = (url, t) => url.EndsWith("/update.sb") ? null : validPayload;
+                sut.MockDownloadImport = (url, t) => url.EndsWith("/SHA256SUMS") ? validShaSums : (url.EndsWith("/update.sb") ? null : validPayload);
                 sut.DownloadUpdate();
                 AssertEqual(2, sut.RequestedDownloadUrls.Count, "Should fall back to import.sb");
                 AssertTrue(sut.RequestedDownloadUrls[1].EndsWith("/v9.9.0/import.sb"), "Fallback URL must be import.sb");
@@ -1185,7 +1193,13 @@ public class Program
             {
                 var sut = CreateSut(tempDir, "de");
                 const string secretJwt = "eyJ_TEST_SUPER_SECRET_JWT_12345";
-                AssertTrue(sut.TestSaveSecretFile("streamelements_jwt.txt", secretJwt), "SaveSecretFile must store JWT");
+                bool saved = sut.TestSaveSecretFile("streamelements_jwt.txt", secretJwt);
+                if (!OperatingSystem.IsWindows())
+                {
+                    AssertTrue(!saved, "On non-Windows without DPAPI, SaveSecretFile must fail closed (no plaintext fallback)");
+                    return;
+                }
+                AssertTrue(saved, "SaveSecretFile must store JWT");
 
                 var cfg = sut.TestLoadSettings(true);
                 cfg.CurrencySystem = "streamelements";
@@ -1206,6 +1220,8 @@ public class Program
                 var sut = CreateSut(tempDir, "de");
                 string devPayload = BuildValidSbaePayload("2.0.0-dev");
                 string stablePayload = BuildValidSbaePayload("1.2.0");
+                string devShaSums = BuildSha256Sums(devPayload, devPayload);
+                string stableShaSums = BuildSha256Sums(stablePayload, stablePayload);
 
                 sut.MockFetchReleaseJson = (url, t) =>
                 {
@@ -1217,6 +1233,10 @@ public class Program
                 };
                 sut.MockDownloadImport = (url, t) =>
                 {
+                    if (url.IndexOf("/dev/SHA256SUMS", StringComparison.OrdinalIgnoreCase) >= 0)
+                        return devShaSums;
+                    if (url.IndexOf("/v1.2.0/SHA256SUMS", StringComparison.OrdinalIgnoreCase) >= 0)
+                        return stableShaSums;
                     if (url.IndexOf("/dev/update.sb", StringComparison.OrdinalIgnoreCase) >= 0)
                         return devPayload;
                     if (url.IndexOf("/v1.2.0/update.sb", StringComparison.OrdinalIgnoreCase) >= 0)

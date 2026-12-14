@@ -723,7 +723,7 @@ public class Program
                 sut.RequestedDownloadUrls.Clear();
                 sut.MockDownloadImport = (url, t) => url.EndsWith("/SHA256SUMS") ? validShaSums : (url.EndsWith("/update.sb") ? null : validPayload);
                 sut.DownloadUpdate();
-                AssertEqual(2, sut.RequestedDownloadUrls.Count, "Should fall back to import.sb");
+                AssertEqual(3, sut.RequestedDownloadUrls.Count, "Should fall back to import.sb and verify SHA256SUMS");
                 AssertTrue(sut.RequestedDownloadUrls[1].EndsWith("/v9.9.0/import.sb"), "Fallback URL must be import.sb");
                 string expectedImportFile = Path.Combine(sut.TestGetUpdateVersionDirectory("9.9.0"), "import.sb");
                 AssertTrue(File.Exists(expectedImportFile), "Fallback import.sb must be saved to plugins/sbot_giveaway/updates/9.9.0/import.sb");

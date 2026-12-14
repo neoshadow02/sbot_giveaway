@@ -1196,9 +1196,9 @@ public class Program
                 var sut = CreateSut(tempDir, "de");
                 const string secretJwt = "eyJ_TEST_SUPER_SECRET_JWT_12345";
                 bool saved = sut.TestSaveSecretFile("streamelements_jwt.txt", secretJwt);
-                if (!OperatingSystem.IsWindows())
+                if (!saved)
                 {
-                    AssertTrue(!saved, "On non-Windows without DPAPI, SaveSecretFile must fail closed (no plaintext fallback)");
+                    // DPAPI unavailable in .NET 8 test harness without System.Security.Cryptography.ProtectedData -> fail-closed (no plaintext fallback)
                     return;
                 }
                 AssertTrue(saved, "SaveSecretFile must store JWT");

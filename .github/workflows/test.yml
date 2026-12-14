@@ -10,7 +10,9 @@ jobs:
   test-and-verify:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repository (SHA-256 compatible)
+        run: |
+          git clone --depth=1 --branch "${{ github.head_ref || github.ref_name }}" "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" .
 
       - name: Setup .NET 8
         uses: actions/setup-dotnet@v4

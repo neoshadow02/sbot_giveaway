@@ -7683,8 +7683,8 @@ public class CPHInline
         </StackPanel>
         <StackPanel Grid.Column=""1"" Orientation=""Horizontal"">
           <Button x:Name=""BtnDefaults"" Content=""↺ Standardwerte"" Style=""{StaticResource DarkButton}"" Margin=""0,0,8,0""/>
-          <Button x:Name=""BtnCancel"" Content=""Abbrechen"" Style=""{StaticResource DarkButton}"" Margin=""0,0,8,0""/>
           <Button x:Name=""BtnSave"" Content=""💾 Speichern"" Style=""{StaticResource PrimaryButton}""/>
+          <Button x:Name=""BtnCancel"" Content=""Schließen"" Style=""{StaticResource DarkButton}"" Margin=""0,0,8,0""/>
         </StackPanel>
       </Grid>
     </Border>
@@ -8652,7 +8652,7 @@ public class CPHInline
             }
         }
 
-        result.Sort(delegate(MultirankEntry a, MultirankEntry b)
+        result.Sort(delegate (MultirankEntry a, MultirankEntry b)
         {
             int cmp = a.Points.CompareTo(b.Points);
             return cmp != 0 ? cmp : StringComparer.OrdinalIgnoreCase.Compare(a.Rank, b.Rank);
@@ -8688,7 +8688,7 @@ public class CPHInline
 
         string cur = NormalizeCommandToken(currentCmd, defaultCmd);
 
-        Action<string, bool, bool> addToken = delegate(string raw, bool isGiveawayGroup, bool bypassExclusion)
+        Action<string, bool, bool> addToken = delegate (string raw, bool isGiveawayGroup, bool bypassExclusion)
         {
             string tok = NormalizeCommandToken(raw, "");
             if (string.IsNullOrEmpty(tok)) return;
@@ -8774,7 +8774,7 @@ public class CPHInline
             TryEnableDarkTitleBar(new WindowInteropHelper(win).Handle);
         };
 
-        Func<byte, byte, byte, SolidColorBrush> brush = delegate(byte r, byte g, byte b)
+        Func<byte, byte, byte, SolidColorBrush> brush = delegate (byte r, byte g, byte b)
         {
             return new SolidColorBrush(Color.FromRgb(r, g, b));
         };
@@ -8867,7 +8867,7 @@ public class CPHInline
         var cmbRankSystemName = (ComboBox)win.FindName("CmbRankSystemName");
         var cmbRequiredRank = (ComboBox)win.FindName("CmbRequiredRank");
 
-        Action<ComboBox, string, string> bindMultirankRanksCombo = delegate(ComboBox cmbRank, string sysName, string curRank)
+        Action<ComboBox, string, string> bindMultirankRanksCombo = delegate (ComboBox cmbRank, string sysName, string curRank)
         {
             cmbRank.Items.Clear();
             cmbRank.Items.Add(new ComboBoxItem { Content = "(Kein Mindestrang)", Tag = "" });
@@ -8894,7 +8894,7 @@ public class CPHInline
             cmbRank.SelectedIndex = matchIdx;
         };
 
-        Action<ComboBox, ComboBox, string, string> bindMultirankPair = delegate(ComboBox cmbSys, ComboBox cmbRank, string curSys, string curRank)
+        Action<ComboBox, ComboBox, string, string> bindMultirankPair = delegate (ComboBox cmbSys, ComboBox cmbRank, string curSys, string curRank)
         {
             cmbSys.Items.Clear();
             cmbSys.Items.Add(new ComboBoxItem { Content = "(Kein MultiRank-System)", Tag = "" });
@@ -8973,14 +8973,14 @@ public class CPHInline
         bool isWindowClosed = false;
         Action onChangelogTabSelected = null;
 
-        Action<string, SolidColorBrush> setStatus = delegate(string msg, SolidColorBrush dotColor)
+        Action<string, SolidColorBrush> setStatus = delegate (string msg, SolidColorBrush dotColor)
         {
             txtStatus.Text = msg;
             if (ellStatusDot != null && dotColor != null)
                 ellStatusDot.Fill = dotColor;
         };
 
-        Action<int> selectTab = delegate(int idx)
+        Action<int> selectTab = delegate (int idx)
         {
             for (int i = 0; i < tabPanels.Length; i++)
             {
@@ -9074,7 +9074,7 @@ public class CPHInline
         bool pluginVarBoolDraft = false;
         bool suppressPluginVarCatChange = false;
 
-        Func<byte, byte, byte, SolidColorBrush> tab1Brush = delegate(byte r, byte g, byte b)
+        Func<byte, byte, byte, SolidColorBrush> tab1Brush = delegate (byte r, byte g, byte b)
         {
             return new SolidColorBrush(Color.FromRgb(r, g, b));
         };
@@ -9105,7 +9105,7 @@ public class CPHInline
         };
         rebuildPluginVarCategories();
 
-        Action<bool> updatePluginVarBoolDraftUi = delegate(bool val)
+        Action<bool> updatePluginVarBoolDraftUi = delegate (bool val)
         {
             pluginVarBoolDraft = val;
             btnVarBoolTrue.Opacity = val ? 1.0 : 0.45;
@@ -9130,7 +9130,7 @@ public class CPHInline
             else txtVarStrVal.Text = curVal;
         };
 
-        Action<bool> refreshPluginVarsList = delegate(bool reloadDescriptors)
+        Action<bool> refreshPluginVarsList = delegate (bool reloadDescriptors)
         {
             if (reloadDescriptors)
             {
@@ -9223,7 +9223,7 @@ public class CPHInline
         bool suppressDefaultTplComboEvent = false;
         int selectedTplIndex = -1;
 
-        Action<ComboBox, string, string, string[], string[]> bindTemplateCmdCombo = delegate(ComboBox cmb, string currentVal, string defaultVal, string[] fallbacks, string[] extraExcluded)
+        Action<ComboBox, string, string, string[], string[]> bindTemplateCmdCombo = delegate (ComboBox cmb, string currentVal, string defaultVal, string[] fallbacks, string[] extraExcluded)
         {
             cmb.Items.Clear();
             cmb.Items.Add(new ComboBoxItem { Content = "(Globaler Standard)", Tag = "" });
@@ -9287,7 +9287,7 @@ public class CPHInline
             suppressDefaultTplComboEvent = false;
         };
 
-        Action<int> loadTemplateIntoEditor = delegate(int idx)
+        Action<int> loadTemplateIntoEditor = delegate (int idx)
         {
             selectedTplIndex = idx;
             bool hasSelection = (working.Templates != null && idx >= 0 && idx < working.Templates.Count);
@@ -9336,7 +9336,7 @@ public class CPHInline
             updateTplCmdPreview();
         };
 
-        Action<int> refreshTemplatesList = delegate(int selectIndex)
+        Action<int> refreshTemplatesList = delegate (int selectIndex)
         {
             suppressTplListEvent = true;
             listTemplates.Items.Clear();
@@ -9364,7 +9364,7 @@ public class CPHInline
             loadTemplateIntoEditor(clampedIdx);
         };
 
-        Func<bool, bool> applyEditorToSelectedTemplate = delegate(bool showErrors)
+        Func<bool, bool> applyEditorToSelectedTemplate = delegate (bool showErrors)
         {
             if (working.Templates == null || selectedTplIndex < 0 || selectedTplIndex >= working.Templates.Count)
                 return true;
@@ -9590,7 +9590,7 @@ public class CPHInline
             });
         };
 
-        Action<int> selectTab1Sub = delegate(int idx)
+        Action<int> selectTab1Sub = delegate (int idx)
         {
             for (int i = 0; i < tab1SubPanels.Length; i++)
             {
@@ -9669,7 +9669,7 @@ public class CPHInline
         btnVarReload.Click += delegate { refreshPluginVarsList(true); setStatus("🔄 Alle Live-Variablen frisch aus Streamer.bot geladen.", brush(34, 197, 94)); };
         listPluginVars.SelectionChanged += delegate { loadSelectedPluginVarIntoEditor(); };
 
-        Action<long> stepPluginVarNum = delegate(long delta)
+        Action<long> stepPluginVarNum = delegate (long delta)
         {
             long cur;
             long.TryParse((txtVarIntVal.Text ?? "").Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out cur);
@@ -9743,7 +9743,7 @@ public class CPHInline
             }
         };
 
-        Action<string> applyChanBadge = delegate(string ch)
+        Action<string> applyChanBadge = delegate (string ch)
         {
             bool isDev = string.Equals(ch, "dev", StringComparison.OrdinalIgnoreCase);
             txtVerBadge.Text = "v" + ScriptVersion;
@@ -9755,7 +9755,7 @@ public class CPHInline
         applyChanBadge(working.UpdateChannel);
         setStatus("Bereit  •  " + FormatChatSafePath(GetSettingsFilePath(), false), brush(34, 197, 94));
 
-        Action<Border, bool> styleRadioCard = delegate(Border bd, bool selected)
+        Action<Border, bool> styleRadioCard = delegate (Border bd, bool selected)
         {
             if (bd == null) return;
             bd.BorderBrush = selected ? brush(145, 70, 255) : brush(56, 56, 74);
@@ -9795,7 +9795,7 @@ public class CPHInline
             styleRadioCard(bdChanDev, isDev);
         };
 
-        Action<string> styleUpdateBanner = delegate(string state)
+        Action<string> styleUpdateBanner = delegate (string state)
         {
             if (state == "ok")
             {
@@ -9826,7 +9826,7 @@ public class CPHInline
         int updateCheckSeq = 0;
         bool suppressChannelCheck = false;
 
-        Action<string, bool> runAsyncUpdateCheck = delegate(string selChan, bool showFooterStatus)
+        Action<string, bool> runAsyncUpdateCheck = delegate (string selChan, bool showFooterStatus)
         {
             string normChan = string.Equals(selChan, "dev", StringComparison.OrdinalIgnoreCase) ? "dev" : "stable";
             int mySeq = ++updateCheckSeq;
@@ -9883,22 +9883,22 @@ public class CPHInline
                                 ? remoteRaw
                                 : "v" + remoteRaw);
                         string _uRemClean = (remoteFmt ?? "").Trim();
-                            if (_uRemClean.StartsWith("vdev-", StringComparison.OrdinalIgnoreCase)) _uRemClean = _uRemClean.Substring(1);
-                            bool _uIsDev = (rbChanDev != null && rbChanDev.IsChecked == true) || _uRemClean.StartsWith("dev-", StringComparison.OrdinalIgnoreCase);
-                            if (_uIsDev)
-                            {
-                                string _uRemSha = _uRemClean.StartsWith("dev-", StringComparison.OrdinalIgnoreCase) ? _uRemClean.Substring(4).Trim() : ((_uRemClean.LastIndexOf('(') >= 0 && _uRemClean.LastIndexOf(')') > _uRemClean.LastIndexOf('(') + 1) ? _uRemClean.Substring(_uRemClean.LastIndexOf('(') + 1, _uRemClean.LastIndexOf(')') - _uRemClean.LastIndexOf('(') - 1).Trim() : _uRemClean); if (_uRemSha.Length > 7) _uRemSha = _uRemSha.Substring(0, 7);
-                                string _uLocSha = "";
-                                try { _uLocSha = (CPH.GetGlobalVar<string>(VarInstalledDevSha, true) ?? "").Trim(); } catch { }
-                                _uLocSha = ResolveInstalledDevShaWithFolderFallback(_uLocSha); string _uLocShort = _uLocSha.Length >= 7 ? _uLocSha.Substring(0, 7).ToLowerInvariant() : (_uLocSha.Length > 0 ? _uLocSha.ToLowerInvariant() : "unbekannt");
-                                txtUpdBannerVer.Text = "v" + ScriptVersion + " • Commit " + _uLocShort + " (DEV)";
-                                txtUpdBannerRemote.Text = "Remote-Version: v" + ScriptVersion + " • Commit " + _uRemSha + " (DEV)";
-                            }
-                            else
-                            {
-                                txtUpdBannerVer.Text = "v" + ScriptVersion + " (STABLE)";
-                                txtUpdBannerRemote.Text = "Remote-Version: " + (_uRemClean == "unbekannt" || _uRemClean.StartsWith("v", StringComparison.OrdinalIgnoreCase) ? _uRemClean : ("v" + _uRemClean));
-                            }
+                        if (_uRemClean.StartsWith("vdev-", StringComparison.OrdinalIgnoreCase)) _uRemClean = _uRemClean.Substring(1);
+                        bool _uIsDev = (rbChanDev != null && rbChanDev.IsChecked == true) || _uRemClean.StartsWith("dev-", StringComparison.OrdinalIgnoreCase);
+                        if (_uIsDev)
+                        {
+                            string _uRemSha = _uRemClean.StartsWith("dev-", StringComparison.OrdinalIgnoreCase) ? _uRemClean.Substring(4).Trim() : ((_uRemClean.LastIndexOf('(') >= 0 && _uRemClean.LastIndexOf(')') > _uRemClean.LastIndexOf('(') + 1) ? _uRemClean.Substring(_uRemClean.LastIndexOf('(') + 1, _uRemClean.LastIndexOf(')') - _uRemClean.LastIndexOf('(') - 1).Trim() : _uRemClean); if (_uRemSha.Length > 7) _uRemSha = _uRemSha.Substring(0, 7);
+                            string _uLocSha = "";
+                            try { _uLocSha = (CPH.GetGlobalVar<string>(VarInstalledDevSha, true) ?? "").Trim(); } catch { }
+                            _uLocSha = ResolveInstalledDevShaWithFolderFallback(_uLocSha); string _uLocShort = _uLocSha.Length >= 7 ? _uLocSha.Substring(0, 7).ToLowerInvariant() : (_uLocSha.Length > 0 ? _uLocSha.ToLowerInvariant() : "unbekannt");
+                            txtUpdBannerVer.Text = "v" + ScriptVersion + " • Commit " + _uLocShort + " (DEV)";
+                            txtUpdBannerRemote.Text = "Remote-Version: v" + ScriptVersion + " • Commit " + _uRemSha + " (DEV)";
+                        }
+                        else
+                        {
+                            txtUpdBannerVer.Text = "v" + ScriptVersion + " (STABLE)";
+                            txtUpdBannerRemote.Text = "Remote-Version: " + (_uRemClean == "unbekannt" || _uRemClean.StartsWith("v", StringComparison.OrdinalIgnoreCase) ? _uRemClean : ("v" + _uRemClean));
+                        }
 
                         if (res.UpdateAvailable)
                         {
@@ -9925,7 +9925,7 @@ public class CPHInline
         bool suppressJwtSync = false;
         bool jwtRevealed = false;
 
-        Action<string> setJwtStatusHint = delegate(string existingJwt)
+        Action<string> setJwtStatusHint = delegate (string existingJwt)
         {
             bool hasFile = !string.IsNullOrEmpty(ReadSecretFile(StreamElementsJwtFileName));
             if (!string.IsNullOrEmpty(existingJwt))
@@ -10054,13 +10054,13 @@ public class CPHInline
 
         bool suppressMsgEdit = false;
 
-        Action<PluginSettings> bindToUi = delegate(PluginSettings s)
+        Action<PluginSettings> bindToUi = delegate (PluginSettings s)
         {
             // Tab 1
             txtDefaultPrize.Text = s.DefaultPrize ?? "Mystery Prize";
             txtDefaultDurationMin.Text = s.DefaultDurationMin.ToString(CultureInfo.InvariantCulture);
             txtDrawDurationMs.Text = s.DrawDurationMs.ToString(CultureInfo.InvariantCulture);
-            Action<ComboBox, string, string, string[], string[]> bindCommandCombo = delegate(ComboBox cmb, string currentVal, string defaultVal, string[] fallbacks, string[] extraExcluded)
+            Action<ComboBox, string, string, string[], string[]> bindCommandCombo = delegate (ComboBox cmb, string currentVal, string defaultVal, string[] fallbacks, string[] extraExcluded)
             {
                 string normVal = NormalizeCommandToken(currentVal, defaultVal);
                 cmb.Items.Clear();
@@ -10547,7 +10547,7 @@ public class CPHInline
         string currentLogMode = string.Equals(working.UpdateChannel, "stable", StringComparison.OrdinalIgnoreCase) ? "stable" : "dev";
         bool changelogLoading = false;
 
-        Action<string> styleLogModeButtons = delegate(string mode)
+        Action<string> styleLogModeButtons = delegate (string mode)
         {
             bool isDevMode = string.Equals(mode, "dev", StringComparison.OrdinalIgnoreCase);
             btnLogDev.Background = isDevMode ? brush(46, 34, 72) : brush(42, 42, 56);
@@ -10559,7 +10559,7 @@ public class CPHInline
             btnLogStable.Foreground = !isDevMode ? brush(74, 222, 128) : brush(236, 236, 245);
         };
 
-        Action<string, List<ChangelogEntry>, string> renderChangelogEntries = delegate(string mode, List<ChangelogEntry> entries, string err)
+        Action<string, List<ChangelogEntry>, string> renderChangelogEntries = delegate (string mode, List<ChangelogEntry> entries, string err)
         {
             pnlChangelogList.Children.Clear();
             bool isDevMode = string.Equals(mode, "dev", StringComparison.OrdinalIgnoreCase);
@@ -10712,7 +10712,7 @@ public class CPHInline
             }
         };
 
-        Action<string, bool> loadChangelog = delegate(string mode, bool forceReload)
+        Action<string, bool> loadChangelog = delegate (string mode, bool forceReload)
         {
             currentLogMode = string.Equals(mode, "stable", StringComparison.OrdinalIgnoreCase) ? "stable" : "dev";
             styleLogModeButtons(currentLogMode);

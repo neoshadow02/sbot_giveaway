@@ -1315,14 +1315,13 @@ public class Program
                 foreach (string req in requiredControls)
                     AssertTrue(xNames.Contains(req), "Missing required x:Name control in XAML: " + req);
 
-                string repoMainCs = Path.Combine(Directory.GetCurrentDirectory(), "main.cs");
-                if (!File.Exists(repoMainCs))
-                {
-                    DirectoryInfo dir = new DirectoryInfo(AppContext.BaseDirectory);
-                    while (dir != null && !File.Exists(Path.Combine(dir.FullName, "main.cs")))
-                        dir = dir.Parent;
-                    if (dir != null) repoMainCs = Path.Combine(dir.FullName, "main.cs");
-                }
+                string repoMainCs = null;
+                DirectoryInfo dir = new DirectoryInfo(AppContext.BaseDirectory);
+                while (dir != null && !File.Exists(Path.Combine(dir.FullName, "main.cs")))
+                    dir = dir.Parent;
+                if (dir != null) repoMainCs = Path.Combine(dir.FullName, "main.cs");
+                if (string.IsNullOrEmpty(repoMainCs) || !File.Exists(repoMainCs))
+                    repoMainCs = Path.Combine(Directory.GetCurrentDirectory(), "main.cs");
                 AssertTrue(File.Exists(repoMainCs), "main.cs must be locatable from test runner: " + repoMainCs);
                 string mainSrc = File.ReadAllText(repoMainCs);
                 AssertTrue(!mainSrc.Contains("using System.Windows.Shapes;"), "main.cs must NOT contain 'using System.Windows.Shapes;'");

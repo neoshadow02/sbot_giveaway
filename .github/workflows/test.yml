@@ -35,7 +35,7 @@ jobs:
           python-version: '3.12'
 
       - name: Compile C# 7.3 & Run Unit Tests
-        run: dotnet run --project tests/Giveaway.Tests/Giveaway.Tests.csproj -c Release
+        run: dotnet run --project tests/sbot_giveaway.Tests.csproj -c Release
 
       - name: Verify Dual SBAE Exports (import.sb, update.sb, main.cs, README.md)
         run: python scripts/build_exports.py --verify

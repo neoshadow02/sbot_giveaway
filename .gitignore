@@ -16,3 +16,9 @@ streamelements_jwt.txt
 settings.json
 *.env
 .env*
+
+# Standard sbot_* ignores
+*_auth.txt
+*_api_key.txt
+.DS_Store
+Thumbs.db

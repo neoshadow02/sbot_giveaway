@@ -13,6 +13,7 @@ Usage:
 import argparse
 import base64
 import gzip
+import hashlib
 import json
 import os
 import re
@@ -24,6 +25,7 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MAIN_CS_PATH = os.path.join(REPO_ROOT, "main.cs")
 IMPORT_SB_PATH = os.path.join(REPO_ROOT, "import.sb")
 UPDATE_SB_PATH = os.path.join(REPO_ROOT, "update.sb")
+SHA256SUMS_PATH = os.path.join(REPO_ROOT, "SHA256SUMS")
 README_PATH = os.path.join(REPO_ROOT, "README.md")
 
 UUID_NAMESPACE = uuid.UUID("a3f28e41-5b09-4d1c-8c7e-202600000001")
@@ -729,9 +731,17 @@ def main():
     with open(UPDATE_SB_PATH, "w", encoding="ascii", newline="\n") as f:
         f.write(update_sb + "\n")
 
+    with open(IMPORT_SB_PATH, "rb") as f:
+        import_sha = hashlib.sha256(f.read()).hexdigest()
+    with open(UPDATE_SB_PATH, "rb") as f:
+        update_sha = hashlib.sha256(f.read()).hexdigest()
+    with open(SHA256SUMS_PATH, "w", encoding="ascii", newline="\n") as f:
+        f.write(f"{import_sha}  import.sb\n")
+        f.write(f"{update_sha}  update.sb\n")
+
     sync_readme_import_block(import_sb, version)
 
-    print(f"[OK] Generated import.sb ({len(import_sb)} chars) and update.sb ({len(update_sb)} chars) for v{version}.")
+    print(f"[OK] Generated import.sb ({len(import_sb)} chars), update.sb ({len(update_sb)} chars), and SHA256SUMS for v{version}.")
     return 0
 
 

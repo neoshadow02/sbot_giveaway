@@ -203,12 +203,17 @@ public class TestableCPHInline : CPHInline
     public string MockPluginRootDir;
     public Func<string, string, bool> MockCreateReadmeShortcut;
     public string MockStreamElementsJwt = "";
+    public string MockOsCultureName = "en-US";
     public bool MockClipboardResult = true;
     public string LastClipboardText;
     public List<string> RequestedDownloadUrls = new List<string>();
     public Queue<double> FixedRandomRolls = new Queue<double>();
 
     protected override DateTime GetUtcNow() { return FakeUtcNow; }
+    protected override string GetOsCultureName() { return MockOsCultureName; }
+    public string TestDetectSystemLanguage() => DetectSystemLanguage();
+    public string TestResolveGuiLanguage(string lang) => ResolveGuiLanguage(lang);
+    public string TestUiText(string key, string lang) => UiText(key, lang);
     protected override string FetchLatestReleaseJson(string apiUrl, int timeoutMs)
         => MockFetchReleaseJson != null ? MockFetchReleaseJson(apiUrl, timeoutMs) : null;
     protected override string DownloadImportString(string rawUrl, int timeoutMs)
@@ -1767,6 +1772,55 @@ public class Program
                 AssertTrue(sut.CPH.StreamDeckStateCalls.Contains("sd_overlay_btn:0"), "Cancel must switch Elgato overlay button to 0");
                 AssertTrue(sut.CPH.StreamDeckTitleCalls.Contains("sd_ind_btn:—"), "Cancel must reset Elgato indicator title to IDLE");
                 AssertTrue(sut.CPH.OnlineDeckTitleCalls.Contains("deck_main/od_ind_item:—"), "Cancel must reset Online Deck indicator title to IDLE");
+            });
+
+            // 30. Multilingual GUI: OS Culture Detection (all 8 languages + unknown->en + custom->en GUI base + settings.json persistence)
+            RunTest("MultilingualGui_OsDetection_CustomBase_And_Persistence", () =>
+            {
+                var cases = new[]
+                {
+                    Tuple.Create("de-DE", "de"),
+                    Tuple.Create("en-US", "en"),
+                    Tuple.Create("es-ES", "es"),
+                    Tuple.Create("fr-FR", "fr"),
+                    Tuple.Create("pt-BR", "pt-br"),
+                    Tuple.Create("tr-TR", "tr"),
+                    Tuple.Create("nl-NL", "nl"),
+                    Tuple.Create("pl-PL", "pl"),
+                    Tuple.Create("ja-JP", "en"),
+                    Tuple.Create("", "en")
+                };
+
+                foreach (var c in cases)
+                {
+                    var sut = new TestableCPHInline();
+                    string sutRoot = Path.Combine(tempDir, "oslang_" + Guid.NewGuid().ToString("N"));
+                    sut.MockBaseDir = sutRoot;
+                    sut.MockPluginRootDir = Path.Combine(Path.Combine(sutRoot, "plugins"), "sbot_giveaway");
+                    sut.MockOsCultureName = c.Item1;
+                    AssertEqual(c.Item2, sut.TestDetectSystemLanguage(), "OS culture '" + c.Item1 + "'");
+                    // When no settings.json exists, LoadSettings() auto-detects OS language
+                    var loaded = sut.TestLoadSettings(true);
+                    AssertEqual(c.Item2, loaded.Language, "LoadSettings() auto-detect for '" + c.Item1 + "'");
+                }
+
+                // ResolveGuiLanguage("custom") == "en" and UiText returns English for "custom"
+                var customSut = new TestableCPHInline();
+                customSut.MockOsCultureName = "de-DE";
+                AssertEqual("en", customSut.TestResolveGuiLanguage("custom"), "custom GUI base must be 'en'");
+                AssertEqual(customSut.TestUiText("btn_save", "en"), customSut.TestUiText("btn_save", "custom"), "UiText('btn_save', 'custom') must match English");
+
+                // Saved language in settings.json overrides OS culture
+                var savedSut = new TestableCPHInline();
+                string savedRoot = Path.Combine(tempDir, "savedlang_" + Guid.NewGuid().ToString("N"));
+                savedSut.MockBaseDir = savedRoot;
+                savedSut.MockPluginRootDir = Path.Combine(Path.Combine(savedRoot, "plugins"), "sbot_giveaway");
+                savedSut.MockOsCultureName = "de-DE";
+                var toSave = CPHInline.PluginSettings.CreateDefaults();
+                toSave.Language = "fr";
+                AssertTrue(savedSut.TestSaveSettings(toSave), "SaveSettings with Language='fr' must succeed");
+                var reloaded = savedSut.TestLoadSettings(true);
+                AssertEqual("fr", reloaded.Language, "Saved language 'fr' must be preserved over OS culture 'de-DE'");
             });
         }
         finally

@@ -27,6 +27,7 @@ IMPORT_SB_PATH = os.path.join(REPO_ROOT, "import.sb")
 UPDATE_SB_PATH = os.path.join(REPO_ROOT, "update.sb")
 SHA256SUMS_PATH = os.path.join(REPO_ROOT, "SHA256SUMS")
 README_PATH = os.path.join(REPO_ROOT, "README.md")
+CATALOG_JSON_PATH = os.path.join(REPO_ROOT, "plugin.catalog.json")
 
 UUID_NAMESPACE = uuid.UUID("a3f28e41-5b09-4d1c-8c7e-202600000001")
 
@@ -681,16 +682,35 @@ def verify_package(sb_path: str, expected_main_bytes: bytes, expected_version: s
     return sb_text
 
 
+def sync_catalog(version: str):
+    if not os.path.exists(CATALOG_JSON_PATH) or not version:
+        return
+    with open(CATALOG_JSON_PATH, "r", encoding="utf-8") as f:
+        data = json.load(f)
+    if data.get("version") != version:
+        data["version"] = version
+        with open(CATALOG_JSON_PATH, "w", encoding="utf-8", newline="\n") as f:
+            f.write(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+        print(f"[OK] Synced plugin.catalog.json version -> {version}")
+
+
 def sync_readme_import_block(import_sb: str, version: str):
     if not os.path.exists(README_PATH):
         return
     with open(README_PATH, "r", encoding="utf-8") as f:
         readme = f.read()
-    pattern = re.compile(r"(<details>.*?```text\s*\n)(U0JBRR[^\s`]+)(\s*\n```.*?</details>)", re.DOTALL)
-    m = pattern.search(readme)
-    if not m:
-        return
-    updated = readme[:m.start(2)] + import_sb + readme[m.end(2):]
+    marker_pat = re.compile(
+        r"(<!--\s*IMPORT_SB_START\s*-->[\s\S]*?```[^\n]*\n)(.*?)(\n```[\s\S]*?<!--\s*IMPORT_SB_END\s*-->)",
+        re.DOTALL,
+    )
+    if marker_pat.search(readme):
+        updated = marker_pat.sub(lambda m: m.group(1) + import_sb + m.group(3), readme, count=1)
+    else:
+        pattern = re.compile(r"(<details>.*?```text\s*\n)(U0JBRR[^\s`]+)(\s*\n```.*?</details>)", re.DOTALL)
+        m = pattern.search(readme)
+        if not m:
+            return
+        updated = readme[:m.start(2)] + import_sb + readme[m.end(2):]
     if updated != readme:
         with open(README_PATH, "w", encoding="utf-8", newline="\n") as f:
             f.write(updated)
@@ -712,6 +732,13 @@ def main():
         import_sb = verify_package(IMPORT_SB_PATH, main_cs_bytes, version, is_update=False)
         verify_package(UPDATE_SB_PATH, main_cs_bytes, version, is_update=True)
 
+        if os.path.exists(CATALOG_JSON_PATH):
+            with open(CATALOG_JSON_PATH, "r", encoding="utf-8") as f:
+                catalog = json.load(f)
+            assert catalog.get("version") == version, (
+                f"plugin.catalog.json version ({catalog.get('version')}) != ScriptVersion ({version})"
+            )
+
         if os.path.exists(README_PATH):
             with open(README_PATH, "r", encoding="utf-8") as f:
                 readme = f.read()
@@ -719,7 +746,7 @@ def main():
             assert m is not None, "README.md missing <details> import.sb code block!"
             assert m.group(1).strip() == import_sb, "README.md inline import string is out of sync with import.sb!"
 
-        print(f"[OK] Verified import.sb, update.sb, main.cs, XAML, and README.md (v{version}).")
+        print(f"[OK] Verified import.sb, update.sb, main.cs, XAML, catalog, and README.md (v{version}).")
         return 0
 
     full_obj, update_obj = build_export_objects(main_cs_bytes, version)
@@ -739,6 +766,7 @@ def main():
         f.write(f"{import_sha}  import.sb\n")
         f.write(f"{update_sha}  update.sb\n")
 
+    sync_catalog(version)
     sync_readme_import_block(import_sb, version)
 
     print(f"[OK] Generated import.sb ({len(import_sb)} chars), update.sb ({len(update_sb)} chars), and SHA256SUMS for v{version}.")

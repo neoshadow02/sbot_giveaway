@@ -8,7 +8,7 @@
   "description": "Komplettes Giveaway-System mit Ticket-Multiplikatoren, Sub-Bonus, Ausschlusslisten, Auslosung und Settings-GUI.",
   "author": "neoshadow02",
   "license": "MIT",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "visibility": "public",
   "minStreamerBotVersion": "1.0.7",
   "requires": {

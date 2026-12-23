@@ -9281,7 +9281,6 @@ public class CPHInline
         };
         ConvertContainerToMasonry(tab1SubPanels[0] as FrameworkElement, 340.0, 3, 14.0);
         ConvertContainerToMasonry(tab1SubPanels[1] as FrameworkElement, 340.0, 3, 14.0);
-        ConvertContainerToMasonry(tab1SubPanels[2] as FrameworkElement, 340.0, 3, 14.0);
 
         var chkStreamDeckEnabled = (CheckBox)win.FindName("ChkStreamDeckEnabled");
         var txtStreamDeckButtonId = (TextBox)win.FindName("TxtStreamDeckButtonId");

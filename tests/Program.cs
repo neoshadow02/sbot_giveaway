@@ -1669,6 +1669,40 @@ public class Program
                     "StartGiveaway() via giveawayTemplate arg must start template");
             });
 
+            // 27b. StartGiveaway() with giveawayPrize override (with template and without template)
+            RunTest("StartGiveaway_WithGiveawayPrizeOverride_OverridesTemplateAndDefault", () =>
+            {
+                string dirTpl = Path.Combine(tempDir, "tpl_prize_override");
+                Directory.CreateDirectory(dirTpl);
+                var sutTpl = CreateSut(dirTpl, "en");
+                var cfg = new CPHInline.PluginSettings
+                {
+                    Language = "en",
+                    DefaultTemplateKey = "steamkey",
+                    Templates = new List<CPHInline.GiveawayTemplate>
+                    {
+                        new CPHInline.GiveawayTemplate { Key = "steamkey", Prize = "Generic Steam Key", CurrencySystem = "none" }
+                    }
+                };
+                AssertTrue(sutTpl.TestSaveSettings(cfg), "SaveSettings must succeed");
+
+                sutTpl.CPH.SentMessages.Clear();
+                sutTpl.CPH.Args = new Dictionary<string, object> { { "giveawayTemplate", "steamkey" }, { "giveawayPrize", "Hollow Knight" } };
+                sutTpl.StartGiveaway();
+                AssertTrue(sutTpl.CPH.SentMessages.Count > 0 && sutTpl.CPH.SentMessages[0].Contains("Hollow Knight"),
+                    "StartGiveaway() must apply giveawayPrize override on top of template");
+
+                // Without any templates configured (fallback to OpenGiveawayInternal)
+                string dirNoTpl = Path.Combine(tempDir, "notpl_prize_override");
+                Directory.CreateDirectory(dirNoTpl);
+                var sutNoTpl = CreateSut(dirNoTpl, "en");
+                sutNoTpl.CPH.SentMessages.Clear();
+                sutNoTpl.CPH.Args = new Dictionary<string, object> { { "giveawayPrize", "Celeste Deluxe" } };
+                sutNoTpl.StartGiveaway();
+                AssertTrue(sutNoTpl.CPH.SentMessages.Count > 0 && sutNoTpl.CPH.SentMessages[0].Contains("Celeste Deluxe"),
+                    "StartGiveaway() without templates must apply giveawayPrize override");
+            });
+
             // 28. GUI MultiRank system & rank dropdown loading from sbot_multirank GlobalVars
             RunTest("Gui_MultirankDropdowns_LoadSystemsAndRanks_WithFallbacks", () =>
             {

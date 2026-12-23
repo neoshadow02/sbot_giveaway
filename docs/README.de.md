@@ -17,7 +17,7 @@ Ein vollständiges, modulares **Giveaway-System für Streamer.bot v1.0.7+** (C# 
 ## ✨ Highlights
 
 - **🖥️ Native mehrsprachige Dark-Mode WPF Settings-GUI (6 Tabs):** Startet automatisch in deiner Windows-Anzeigesprache (`de`, `en`, `es`, `fr`, `pt-br`, `tr`, `nl`, `pl`; Fallback `en`), speichert deine Auswahl und nutzt im `custom`-Modus Englisch als GUI-Basis während Chat-Nachrichten deine eigenen Texte verwenden (Rechtsklick → *Test Trigger* auf `[Giveaway] - Settings GUI - Open GUI`).
-- **🎟️ Tickets, Vorlagen & Rollen-Multiplikatoren:** Zuschauer kaufen `1..N` Tickets (`!join [Anzahl]` / `!enter [Anzahl]`) inkl. Nachkauf, unbegrenzter Giveaway-Vorlagen (`!giveaway start <Vorlage>`) und Rollen-Faktoren (`highest` / `stack`).
+- **🎟️ Tickets, Vorlagen & Rollen-Multiplikatoren:** Zuschauer kaufen `1..N` Tickets (`!join [Anzahl]` / `!enter [Anzahl]`) inkl. Nachkauf, unbegrenzter Giveaway-Vorlagen (`!giveaway start <Vorlage>`), externem Start mit `giveawayPrize`-Override (z. B. `sbot_excel_key_manager` Re-Raffle) und Rollen-Faktoren (`highest` / `stack`).
 - **💰 Flexibles Währungssystem:** `uservar` (Streamer.bot User-Variable), `streamelements` (Points API v2 mit export-sicherem lokalem JWT in `data\streamelements_jwt.txt`) oder `none` (kostenlos) inkl. Erstattung bei `!giveaway cancel`.
 - **🛡️ Ausschlüsse & Teilnahmekriterien:** Gruppen (`Bots`), Einzel-Accounts, Broadcaster-Ausschluss, Follower-/Follow-Age-, Subscriber-, VIP- & `sbot_multirank`-Rang-Gates.
 - **💾 Zentrale JSON-Persistenz & Backups:** Speicherung unter `plugins\sbot_giveaway\data\settings.json` inkl. Backup-Rotation (letzte 10) & Legacy-Migration.

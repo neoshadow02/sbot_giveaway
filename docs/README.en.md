@@ -17,7 +17,7 @@ A complete, modular **Giveaway System for Streamer.bot v1.0.7+** (C# 7.3 / .NET 
 ## ✨ Highlights
 
 - **🖥️ Native Multilingual Dark-Mode WPF Settings GUI (6 Tabs):** Automatically starts in your Windows display language (`de`, `en`, `es`, `fr`, `pt-br`, `tr`, `nl`, `pl`; fallback `en`), remembers your saved choice, and uses English as GUI base in `custom` mode while chat messages use your custom templates (Right-click → *Test Trigger* on `[Giveaway] - Settings GUI - Open GUI`).
-- **🎟️ Tickets, Templates & Role Multipliers:** Viewers buy `1..N` tickets (`!join [count]` / `!enter [count]`) with optional top-up, unlimited giveaway presets (`!giveaway start <template>`), and role multipliers (`highest` / `stack`).
+- **🎟️ Tickets, Templates & Role Multipliers:** Viewers buy `1..N` tickets (`!join [count]` / `!enter [count]`) with optional top-up, unlimited giveaway presets (`!giveaway start <template>`), external start with `giveawayPrize` override (e.g. `sbot_excel_key_manager` re-raffle), and role multipliers (`highest` / `stack`).
 - **💰 Flexible Currency System:** `uservar` (Streamer.bot User Variable), `streamelements` (Points API v2 with export-safe local JWT in `data\streamelements_jwt.txt`), or `none` (free) with auto-refund on `!giveaway cancel`.
 - **🛡️ Exclusions & Eligibility Criteria:** Groups (`Bots`), individual accounts, broadcaster exclusion, follower/follow-age, subscriber, VIP & `sbot_multirank` rank gates.
 - **💾 Central JSON Persistence & Backups:** Saved under `plugins\sbot_giveaway\data\settings.json` with backup rotation (latest 10) & legacy migration.

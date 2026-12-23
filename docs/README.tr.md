@@ -17,7 +17,7 @@
 ## ✨ Öne Çıkanlar
 
 - **🖥️ Çok Dilli Karanlık Mod WPF Ayar GUI'si (6 Sekme):** İlk açılışta Windows dilinizi otomatik algılar (`de`, `en`, `es`, `fr`, `pt-br`, `tr`, `nl`, `pl`; varsayılan `en`), seçiminizi kaydeder ve `custom` modunda arayüzü İngilizce tutarken sohbette özel metinlerinizi gönderir (sağ tık → *Test Trigger*: `[Giveaway] - Settings GUI - Open GUI`).
-- **🎟️ Biletler, Şablonlar ve Rol Çarpanları:** İzleyiciler `1..N` bilet alabilir (`!join [adet]` / `!enter [adet]`), sınırsız şablon (`!giveaway start <template>`) ve rol çarpanları (`highest` / `stack`).
+- **🎟️ Biletler, Şablonlar ve Rol Çarpanları:** İzleyiciler `1..N` bilet alabilir (`!join [adet]` / `!enter [adet]`), sınırsız şablon (`!giveaway start <template>`), `giveawayPrize` geçersiz kılma ile harici başlatma (ör. `sbot_excel_key_manager` yeniden çekiliş) ve rol çarpanları (`highest` / `stack`).
 - **💰 Esnek Para Birimi Sistemi:** `uservar`, `streamelements` (DPAPI şifreli yerel JWT ile Points API v2) veya `none` (ücretsiz), `!giveaway cancel` ile otomatik iade.
 - **🛡️ Hariç Tutmalar ve Katılım Kriterleri:** Gruplar (`Bots`), tekil hesaplar, yayıncı hariç tutma, takipçi/takip süresi, abone, VIP ve `sbot_multirank` rütbe gereksinimleri.
 - **💾 Merkezi JSON ve Yedekler:** `plugins\sbot_giveaway\data\settings.json` altında son 10 yedek rotasyonu ve legacy aktarım.

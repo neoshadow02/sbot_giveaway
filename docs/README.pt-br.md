@@ -17,7 +17,7 @@ Um **Sistema de Sorteios (Giveaway) completo e modular para Streamer.bot v1.0.7+
 ## ✨ Destaques
 
 - **🖥️ GUI WPF multilíngue em modo escuro (6 abas):** Inicia automaticamente no idioma de exibição do Windows (`de`, `en`, `es`, `fr`, `pt-br`, `tr`, `nl`, `pl`; padrão `en`), salva sua escolha e usa inglês como base da GUI no modo `custom` enquanto o chat usa seus textos personalizados (clique direito → *Test Trigger* em `[Giveaway] - Settings GUI - Open GUI`).
-- **🎟️ Bilhetes, Modelos e Multiplicadores:** Espectadores compram `1..N` bilhetes (`!join [qtd]` / `!enter [qtd]`), modelos ilimitados (`!giveaway start <template>`) e multiplicadores de cargo (`highest` / `stack`).
+- **🎟️ Bilhetes, Modelos e Multiplicadores:** Espectadores compram `1..N` bilhetes (`!join [qtd]` / `!enter [qtd]`), modelos ilimitados (`!giveaway start <template>`), início externo com substituição `giveawayPrize` (ex.: resorteio do `sbot_excel_key_manager`) e multiplicadores de cargo (`highest` / `stack`).
 - **💰 Sistema de Moeda Flexível:** `uservar`, `streamelements` (Points API v2 com JWT criptografado localmente via DPAPI) ou `none` (gratuito) com reembolso automático em `!giveaway cancel`.
 - **🛡️ Exclusões e Elegibilidade:** Grupos (`Bots`), contas individuais, exclusão do broadcaster, seguidor/tempo de follow, inscrito, VIP e níveis do `sbot_multirank`.
 - **💾 Persistência JSON e Backups:** Salvo em `plugins\sbot_giveaway\data\settings.json` com rotação dos últimos 10 backups e migração legacy.

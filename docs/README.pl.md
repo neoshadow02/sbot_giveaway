@@ -17,7 +17,7 @@ Kompletny, modularny **system losowań (Giveaway) dla Streamer.bot v1.0.7+** (C#
 ## ✨ Najważniejsze funkcje
 
 - **🖥️ Wielojęzyczne GUI WPF w trybie ciemnym (6 zakładek):** Automatycznie uruchamia się w języku systemu Windows (`de`, `en`, `es`, `fr`, `pt-br`, `tr`, `nl`, `pl`; domyślnie `en`), zapisuje wybrany język i w trybie `custom` wyświetla interfejs po angielsku, wysyłając na czat Twoje własne teksty (prawy klik → *Test Trigger* na `[Giveaway] - Settings GUI - Open GUI`).
-- **🎟️ Losy, Szablony i Mnożniki Ról:** Widzowie kupują `1..N` losów (`!join [liczba]` / `!enter [liczba]`), nielimitowane szablony (`!giveaway start <template>`) i mnożniki ról (`highest` / `stack`).
+- **🎟️ Losy, Szablony i Mnożniki Ról:** Widzowie kupują `1..N` losów (`!join [liczba]` / `!enter [liczba]`), nielimitowane szablony (`!giveaway start <template>`), zewnętrzne uruchamianie z nadpisaniem `giveawayPrize` (np. ponowne losowanie z `sbot_excel_key_manager`) i mnożniki ról (`highest` / `stack`).
 - **💰 Elastyczny System Walut:** `uservar`, `streamelements` (Points API v2 z lokalnym JWT szyfrowanym DPAPI) lub `none` (darmowe) z automatycznym zwrotem po `!giveaway cancel`.
 - **🛡️ Wykluczenia i Kryteria:** Grupy (`Bots`), wybrane konta, wykluczenie streamera, obserwujący/czas obserwacji, subskrybent, VIP i rangi `sbot_multirank`.
 - **💾 Centralny Zapis JSON i Kopie Zapasowe:** Zapis w `plugins\sbot_giveaway\data\settings.json` z rotacją 10 ostatnich kopii i migracją legacy.

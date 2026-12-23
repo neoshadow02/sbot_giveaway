@@ -723,8 +723,9 @@ public class CPHInline
             string lang = GetLanguage();
             SyncSettingsFromArgs(lang);
             string tplArg = GetArgString("giveawayTemplate");
+            string prizeOverride = GetArgString("giveawayPrize").Trim();
             string input = !string.IsNullOrWhiteSpace(tplArg) ? tplArg.Trim() : ResolveCommandInput();
-            return StartGiveawayInternal(lang, input, false);
+            return StartGiveawayInternal(lang, input, false, string.IsNullOrEmpty(prizeOverride) ? null : prizeOverride);
         }
         catch (Exception ex)
         {
@@ -737,7 +738,7 @@ public class CPHInline
         }
     }
 
-    private bool StartGiveawayInternal(string lang, string inputArgs, bool skipPermissionCheck)
+    private bool StartGiveawayInternal(string lang, string inputArgs, bool skipPermissionCheck, string explicitPrizeOverride = null)
     {
         if (!skipPermissionCheck && !HasAdminPermission(out string callerName))
         {
@@ -753,10 +754,13 @@ public class CPHInline
             GiveawayTemplate defaultTpl = FindTemplateByKey(settings, settings.DefaultTemplateKey);
             if (defaultTpl != null)
             {
-                return OpenGiveawayFromTemplate(lang, settings, defaultTpl, null, null, null);
+                return OpenGiveawayFromTemplate(lang, settings, defaultTpl, explicitPrizeOverride, null, null);
             }
-            // No default template configured -> start with global defaults
-            return OpenGiveawayInternal(lang, "");
+            // No default template configured -> start with global defaults (respecting explicit prize override if provided)
+            string fallbackArgs = !string.IsNullOrWhiteSpace(explicitPrizeOverride)
+                ? "\"" + explicitPrizeOverride.Replace("\"", "'") + "\""
+                : "";
+            return OpenGiveawayInternal(lang, fallbackArgs);
         }
 
         string requestedKey = StripInvisibleChatChars(argTokens[0].Value, true).Trim();
@@ -780,7 +784,7 @@ public class CPHInline
         // Optional inline overrides after template key:
         //   !giveaway start <key> [dauer] [kosten]
         //   !giveaway start <key> "Titel" [dauer] [kosten]
-        string overridePrize = null;
+        string overridePrize = !string.IsNullOrWhiteSpace(explicitPrizeOverride) ? explicitPrizeOverride : null;
         int? overrideDuration = null;
         int? overrideCost = null;
 
